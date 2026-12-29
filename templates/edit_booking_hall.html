@@ -2,60 +2,64 @@
 {% block content %}
 <div class="container mt-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2>Edit Event #{{ booking.booking_code }}</h2>
+        <h2>{{ tr("Edit Event #", "تعديل المناسبة رقم") }}{{ booking.booking_code }}</h2>
         <div>
-            <a href="/{{ config.extension }}/admin/invoice/{{ booking.id }}" target="_blank" class="btn btn-info text-white me-2"><i class="bi bi-printer"></i> Invoice</a>
-            <a href="/{{ config.extension }}/admin" class="btn btn-secondary">Back</a>
+            <a href="/{{ config.extension }}/admin/invoice/{{ booking.id }}" target="_blank" class="btn btn-info text-white me-2"><i class="bi bi-printer"></i> {{ tr("Invoice", "فاتورة") }}</a>
+            <a href="/{{ config.extension }}/admin" class="btn btn-secondary">{{ tr("Back", "رجوع") }}</a>
         </div>
     </div>
+    {% for service in booking.terms.get('services',[]) %}<p>{{ tr("Included extra","خدمة مشمولة") }} · {{ service[lang] }} · {{ service.price }} {{ config.currency }}</p>{% endfor %}{% if booking.status=='pending' %}<div class="alert alert-info">{{ tr("Minimum payment to confirm","الحد الأدنى لتأكيد الحجز") }} · {{ minimum_payment(booking.terms,booking.total_price,config.currency) }} {{ config.currency }} · {{ deadline(booking) }}</div>{% endif %}
     <div class="card shadow p-4">
-        <form action="/{{ config.extension }}/admin/edit_booking/{{ booking.id }}" method="post">
+        <form action="/{{ config.extension }}/admin/edit_booking/{{ booking.id }}" method="post">{{ csrf_input(request) }}
+        {% if booking %}<input type="hidden" name="version" value="{{ booking.version }}">
+        {% if booking.status=="pending" %}<div class="alert alert-warning">{{ tr("Payment deadline", "مهلة الدفع بتوقيت طرابلس") }} <b>{{ deadline(booking) }}</b></div>{% endif %}
+        <p>{{ booking.guests_count }} {{ tr("guests","ضيوف") }}</p>{% endif %}
+        <p class="small text-muted">{{ tr("An administrator must record payment to confirm. Amounts in", "على المدير تسجيل الدفعة لتأكيد الحجز. العملة") }} <b>{{ config.currency }}</b></p>
             <div class="row">
-                <div class="col-md-4 mb-3"><label>Guest Name</label><input type="text" name="guest_name" value="{{ booking.guest_name }}" class="form-control" required></div>
-                <div class="col-md-4 mb-3"><label>Phone</label><input type="text" name="guest_phone" value="{{ booking.guest_phone or '' }}" class="form-control"></div>
-                <div class="col-md-4 mb-3"><label>Email</label><input type="email" name="guest_email" value="{{ booking.guest_email or '' }}" class="form-control"></div>
+                <div class="col-md-4 mb-3"><label>{{ tr("Guest Name", "اسم الضيف") }}</label><input type="text" name="guest_name" value="{{ booking.guest_name }}" class="form-control" required></div>
+                <div class="col-md-4 mb-3"><label>{{ tr("Phone", "الهاتف") }}</label><input type="text" name="guest_phone" value="{{ booking.guest_phone or '' }}" class="form-control"></div>
+                <div class="col-md-4 mb-3"><label>{{ tr("Email", "البريد الإلكتروني") }}</label><input type="email" name="guest_email" value="{{ booking.guest_email or '' }}" class="form-control"></div>
                 
                 <div class="col-md-4 mb-3">
-                    <label>Event Date</label>
+                    <label>{{ tr("Event Date", "تاريخ المناسبة") }}</label>
                     <input type="date" name="booking_date" value="{{ booking.check_in.strftime('%Y-%m-%d') }}" class="form-control" required>
                 </div>
                 <div class="col-md-4 mb-3">
-                    <label>Session</label>
+                    <label>{{ tr("Session", "الفترة") }}</label>
                     <select name="session_type" class="form-select">
-                        <option value="Morning" {% if session_type == 'Morning' %}selected{% endif %}>Morning (09:00 - 14:00)</option>
-                        <option value="Evening" {% if session_type == 'Evening' %}selected{% endif %}>Evening (16:00 - 00:00)</option>
+                        {% include "slot_options.html" %}
                     </select>
                 </div>
                 
-                <div class="col-md-4 mb-3"><label>Status</label><select name="status" class="form-select"><option value="pending" {% if booking.status == 'pending' %}selected{% endif %}>Pending</option><option value="confirmed" {% if booking.status == 'confirmed' %}selected{% endif %}>Confirmed</option><option value="cancelled" {% if booking.status == 'cancelled' %}selected{% endif %}>Cancelled</option></select></div>
+                <div class="col-md-4 mb-3"><label>{{ tr("Status", "الحالة") }}</label><select name="status" class="form-select">{% for state in allowed_states(booking, user) %}<option value="{{ state }}" {% if state==booking.status %}selected{% endif %}>{{ status_label(state) }}</option>{% endfor %}</select></div>
                 
-                <div class="col-md-12 mb-3"><label>Notes</label><textarea name="notes" class="form-control">{{ booking.notes }}</textarea></div>
+                <div class="col-md-12 mb-3"><label>{{ tr("Notes", "ملاحظات") }}</label><textarea name="notes" class="form-control">{{ booking.notes }}</textarea></div>
             </div>
             
             <div class="card bg-light border-0 mb-3 p-3">
-                <h5 class="mb-3 border-bottom pb-2">Financials</h5>
+                <h5 class="mb-3 border-bottom pb-2">{{ tr("Financials", "المالية") }}</h5>
                 <div class="row">
                     <div class="col-md-4 mb-2">
-                        <label class="fw-bold">Total Cost (Calculated)</label>
-                        <input type="text" class="form-control" value="${{ booking.total_price }}" disabled>
+                        <label class="fw-bold">{{ tr("Total Cost (Calculated)", "التكلفة الإجمالية") }}</label>
+                        <input type="text" class="form-control" value="{{ config.currency }} {{ booking.total_price }}" disabled>
                     </div>
                     <div class="col-md-4 mb-2">
-                        <label class="fw-bold">Deposit Paid</label>
+                        <label class="fw-bold">{{ tr("Deposit Paid", "المبلغ المدفوع") }}</label>
                         <div class="input-group">
-                            <span class="input-group-text">$</span>
-                            <input type="number" step="0.01" name="deposit" value="{{ booking.deposit_amount }}" class="form-control">
+                            <span class="input-group-text">{{ config.currency }}</span>
+                            <input type="number" step="0.001" name="deposit" min="0" {% if user.role!="admin" %}readonly{% endif %} value="{{ booking.deposit_amount }}" class="form-control">
                         </div>
                     </div>
                     <div class="col-md-4 mb-2">
-                        <label class="fw-bold text-danger">Remaining Balance</label>
-                        <input type="text" class="form-control text-danger fw-bold" value="${{ balance }}" disabled>
+                        <label class="fw-bold text-danger">{{ tr("Remaining Balance", "الرصيد المتبقي") }}</label>
+                        <input type="text" class="form-control text-danger fw-bold" value="{{ config.currency }} {{ balance }}" disabled>
                     </div>
                 </div>
             </div>
 
-            <button class="btn btn-primary w-100">Save Changes</button>
+            <button class="btn btn-primary w-100">{{ tr("Save Changes", "حفظ التغييرات") }}</button>
         </form>
-        <hr class="my-4"><form action="/{{ config.extension }}/admin/delete_booking" method="post" onsubmit="return confirm('Delete this event?');"><input type="hidden" name="booking_id" value="{{ booking.id }}"><button class="btn btn-danger">Delete Event</button></form>
+
     </div>
 </div>
 {% endblock %}

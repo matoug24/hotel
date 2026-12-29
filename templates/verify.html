@@ -1,0 +1,14 @@
+{% if config.options.get("verify") %}
+<div class="my-3"><button type="button" class="btn btn-outline-secondary" id="sendOtp">{{ tr("Send SMS code","أرسل رمز التحقق") }}</button>
+<span role="status" id="otpMsg"></span>
+<input type="text" inputmode="numeric" name="otp" class="form-control mt-2" placeholder="{{ tr('Verification code','رمز التحقق') }}" autocomplete="one-time-code" required maxlength="10"></div>
+<script>
+document.getElementById("sendOtp").onclick=async function(){
+ const data=new FormData(), msg=document.getElementById('otpMsg');
+ data.append("guest_phone",this.form.guest_phone.value); data.append("csrf_token",this.form.csrf_token.value);
+ data.append("purpose","{{ purpose|default('book') }}"); this.disabled=true;
+ try{const r=await fetch("{{ public_path }}/verify-phone",{method:"POST",body:data});const v=await r.json();msg.textContent=v.message||v.detail;}
+ catch{msg.textContent="{{ tr('Retry shortly','حاول مجدداً') }}";}finally{this.disabled=false;}
+}
+</script>
+{% endif %}

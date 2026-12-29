@@ -1,0 +1,22 @@
+<div class="my-2">{% for service in b.terms.get('services',[]) %}<p>{{ service[lang] }} · {{ service.price }} {{ config.currency }}</p>{% endfor %}
+{{ tr("Received","المقبوض") }} {{ b.deposit_amount }} · {{ tr("Balance","المتبقي") }} {{ b.total_price-b.deposit_amount }} {{ config.currency }}
+{% if b.receipt_status=='pending' %}
+<div>{{ tr("To confirm","للتأكيد") }} · {% if b.terms.get('mode','any')=='any' %}{{ tr('Agree a deposit with the property','اتفق على عربون مع المنشأة') }}{% else %}{{ minimum_payment(b.terms,b.total_price,config.currency) }} {{ config.currency }}{% endif %} {{ b.terms.get('instructions_en' if lang=='en' else 'instructions') or b.terms.get('instructions') or b.terms.get('instructions_en','') }}</div>
+{% endif %}
+{% if b.terms.get('updates') %}
+<form action="{{ receipt_path }}/request" method="post">{{ csrf_input(request) }}
+<input type="hidden" name="booking_id" value="{{ b.id }}"><input type="hidden" name="kind" value="unsubscribe">
+<button class="btn btn-link btn-sm">{{ tr("Stop booking messages","إيقاف رسائل الحجز") }} · {{ b.terms.updates }}</button></form>
+{% endif %}
+{% set names={'proof':tr('Payment proof','إثبات الدفع'),'change':tr('Change request','طلب تعديل'),'cancel':tr('Cancellation request','طلب إلغاء')} %}
+{% for a in b.actions %}<p class="mb-1">{{ names[a.kind] }} · {{ tr('Awaiting review','قيد المراجعة') if a.result=='open' else (tr('Accepted','مقبول') if a.result=='accepted' else tr('Declined','مرفوض')) }}</p>{% endfor %}
+{% if b.receipt_status in ['pending','confirmed'] %}
+<details class="my-3"><summary>{{ tr("Send proof or request a change","إرسال إثبات دفع أو طلب تعديل") }}</summary>
+<p class="small">{{ tr("A request does not change your booking or extend the payment deadline. Upload only the transfer receipt, hiding unrelated account details.","تقديم الطلب لا يغيّر الحجز أو يمدد المهلة. ارفع إيصال التحويل فقط بعد إخفاء بيانات الحساب غير الضرورية.") }}</p>
+{% for kind,label in names.items() if kind not in (b.actions|selectattr('result','equalto','open')|map(attribute='kind')|list) %}
+<form action="{{ receipt_path }}/request" method="post" enctype="multipart/form-data" class="my-3">{{ csrf_input(request) }}
+<input name="booking_id" type="hidden" value="{{ b.id }}"><input name="kind" type="hidden" value="{{ kind }}">
+{% if kind=="proof" %}<input class="form-control" type="file" accept="image/jpeg,image/png,image/webp" name="proof" required>
+{% else %}<input class="form-control" name="details" placeholder="{{ tr('Details or requested dates','التفاصيل أو التواريخ المطلوبة') }}" maxlength="1000" {% if kind=="change" %}required{% endif %}>{% endif %}
+<button class="btn btn-outline-secondary mt-1">{{ label }}</button></form>{% endfor %}</details>{% endif %}
+</div>

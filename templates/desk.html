@@ -1,0 +1,113 @@
+{% extends "base_admin.html" %}{% block content %}
+{% set root='/'+config.extension+'/admin' %}
+{% set is_admin=user.role=='admin' %}
+{% macro field(name,label,value='',type='text',other='') %}<label class="mb-3">{{ label }}<input class="form-control" type="{{ type }}" name="{{ name }}" value="{{ value }}" {{ other|safe }}></label>{% endmacro %}
+{% macro token() %}{{ csrf_input(request) }}{% endmacro %}
+<main class="container py-4 desk">
+<p class="eyebrow">{{ copy_for(config,'hotel_name') }} · {{ config.currency }}</p>
+<h1>{{ tr("Operations","العمليات") }}</h1>
+<nav class="desk-tabs">
+{% for key,en,ar in [('requests','Guest requests','طلبات الضيوف'),('sales','Finance','المالية'),('units','Housekeeping','التنظيف'),('sessions','Hall sessions','فترات القاعة'),('rules','Booking rules','قواعد الحجز'),('design','Website','الموقع'),('help','Support','الدعم')] %}
+{% if (is_admin or key in ['units','help']) and (key!='sessions' or config.site_type=='hall') %}
+<a class="{{ 'current' if tab==key }}" href="?tab={{ key }}">{{ tr(en,ar) }}</a>{% endif %}{% endfor %}
+</nav>
+{% if request.query_params.saved %}<div class="alert alert-success">{{ tr("Saved","تم الحفظ") }}</div>{% endif %}
+{% if tab=='requests' %}
+<p>{{ tr("Open the reservation to record payment, apply new dates or cancel. Then record your decision here. Check the actual transfer before confirming.","افتح الحجز لتسجيل الدفع أو تعديل الموعد أو الإلغاء ثم سجّل قرارك هنا. تحقق من التحويل الفعلي قبل التأكيد.") }}</p>
+{% for a,b in actions %}<article><div class="d-flex gap-2 flex-wrap justify-content-between">
+<b>{{ b.guest_name }} · {{ b.booking_code }}</b>
+<span>{{ a.created.date() }} · {{ status_label(b.status) }}</span></div>
+<h4>{{ {'proof':tr('Payment proof','إثبات الدفع'),'cancel':tr('Cancellation','إلغاء'),'change':tr('Change','تعديل')}[a.kind] }}</h4>
+<p>{{ a.text }}</p>
+{% if a.kind=='proof' %}<a href="{{ root }}/proof/{{ a.id }}" target="_blank" rel="noopener">{{ tr('View private receipt','عرض الإيصال الخاص') }}</a> · {% endif %}
+<a href="{{ root }}/edit_booking/{{ b.id }}" target="_blank" rel="noopener">{{ tr("Open reservation","فتح الحجز") }}</a>
+{% if a.result=='open' %}<form class="mt-3" method="post" action="{{ root }}/review/{{ a.id }}">{{ token() }}
+<button class="btn btn-success" name="result" value="accepted">{{ tr("Handled · accept","تم التنفيذ · قبول") }}</button>
+<button class="btn btn-outline-danger" name="result" value="declined">{{ tr("Decline","رفض") }}</button></form>
+{% else %}<p>{{ tr('Accepted','مقبول') if a.result=='accepted' else tr('Declined','مرفوض') }} · {{ a.reviewer }}</p>{% endif %}
+</article>{% else %}<article>{{ tr("No guest requests yet.","لا توجد طلبات ضيوف حالياً.") }}</article>{% endfor %}
+{% elif tab=='sales' %}
+{% set r=report %}
+<form class="d-flex flex-wrap align-items-center gap-2 no-print"><input type="hidden" name="tab" value="sales">
+{{ field("start",tr("From","من"),r.start,"date") }}{{ field("end",tr("Through","حتى"),r.end,"date") }}
+<button class="btn btn-success">{{ tr("Update","عرض") }}</button>
+<a class="btn btn-outline-success" href="{{ root }}/export?start={{ r.start }}&end={{ r.end }}">Excel</a>
+<button type="button" onclick="window.print()" class="btn btn-outline-dark">{{ tr("Print / PDF","طباعة / PDF") }}</button></form>
+<h3>{{ r.start }} – {{ r.end }}</h3>
+<div class="fields">{% for title,value in [(tr("Money received","المقبوض"),r.received),(tr("Refunds / corrections","الاسترداد والتصحيحات"),r.refunds),(tr("Net receipts","صافي المقبوض"),r.net),(tr("Bookings by arrival","الحجوزات حسب الوصول"),r.gross),(tr("Unpaid by arrival","المتبقي حسب الوصول"),r.balance),(tr("Cancelled by arrival","الملغاة حسب الوصول"),r.cancelled)] %}
+<article>{{ title }}<h3>{{ value }}</h3></article>{% endfor %}</div>
+<article><h4>{{ tr("Booked value by room or session","قيمة الحجوزات حسب الغرفة أو الفترة") }}</h4>
+{% for name,value in r.rooms %}{{ name }} · {{ value }}<progress max="{{ r.gross or 1 }}" value="{{ value }}" class="w-100"></progress>{% endfor %}</article>
+<article><h4>{{ tr("Net receipts by day","صافي المقبوض يومياً") }}</h4>{% for day,total in r.days.items() %}<div>{{ day }} · {{ total }}</div>{% endfor %}</article>
+<article><h4>{{ tr("Payment history","حركة المدفوعات") }}</h4>
+{% for e in r.entries %}<div class="border-bottom py-2">{{ e.created.astimezone(today_tz).strftime('%Y-%m-%d %H:%M') }} · {{ e.reference }} · {{ e.actor }} <b>{{ e.amount }}</b></div>{% endfor %}</article>
+{% elif tab=='units' %}
+<p>{{ tr("These labels guide staff. Use Maintenance to take a unit out of inventory.","هذه الحالات لتنظيم عمل الموظفين. استخدم الصيانة لحجب وحدة عن الحجز.") }}</p>
+<div class="fields">{% for room in config.rooms if room.is_active %}{% for u in room.units %}
+<article><form action="{{ root }}/condition" method="post">{{ token() }}<input type="hidden" name="unit_id" value="{{ u.id }}">
+<b>{{ copy_for(room,'name') }} · {{ u.label }}</b><select name="state" class="form-select my-3">
+{% for key,en,ar in [('ready','Ready','جاهزة'),('cleaning','Cleaning','تنظيف'),('inspect','Inspect','فحص')] %}<option value="{{ key }}" {{ 'selected' if key==u.condition }}>{{ tr(en,ar) }}</option>{% endfor %}</select>
+<button class="btn btn-success">{{ tr('Save','حفظ') }}</button></form></article>{% endfor %}{% endfor %}</div>
+{% elif tab=='sessions' %}
+<p>{{ tr("Overlapping sessions share one hall. Set preparation time under Booking rules. Sessions with upcoming bookings cannot be rescheduled here.","الفترات المتداخلة تشترك بقاعة واحدة. حدد وقت التجهيز في قواعد الحجز. لا يمكن تعديل فترة لها حجوزات قادمة.") }}</p>
+{% for r in [none]+config.rooms|list %}<article><form method="post" action="{{ root }}/session">{{ token() }}
+<h4>{{ copy_for(r,'name') if r else tr("Add a session","إضافة فترة") }}</h4>
+<input type="hidden" name="room_id" value="{{ r.id if r else 0 }}">
+<div class="fields">{{ field('name',tr('Arabic','العربية'),r.name if r else '') }}{{ field('english','English',(r.english or {}).get('name','') if r else '') }}
+{{ field('start',tr('Start','البداية'),(r.timing.start or ('09:00' if r.session_type=='Morning' else '16:00')) if r else '09:00','time') }}
+{{ field('end',tr('End','النهاية'),(r.timing.end or ('14:00' if r.session_type=='Morning' else '23:59')) if r else '23:00','time') }}
+{{ field('capacity',tr('Capacity','السعة'),r.capacity if r else 100,'number','min=1') }}{{ field('price',tr('Price','السعر'),r.price_per_night if r else 500,'number','step=0.001 min=0.001') }}</div>
+<button class="btn btn-success">{{ tr('Save','حفظ') }}</button></form></article>{% endfor %}
+{% elif tab=='rules' %}
+<article><form action="{{ root }}/rules" method="post">{{ token() }}
+<h4>{{ tr("Deposit per reservation","العربون لكل حجز") }}</h4>
+<div class="fields"><label>{{ tr("Payment requirement","شرط التأكيد") }}<select class="form-select" name="mode">
+{% for key,en,ar in [('any','Any positive payment','أي مبلغ موجب'),('fixed','Fixed amount','مبلغ ثابت'),('percent','Percentage','نسبة مئوية'),('full','Full payment','الدفع الكامل')] %}<option value="{{ key }}" {{ 'selected' if opts.mode==key }}>{{ tr(en,ar) }}</option>{% endfor %}</select></label>
+{{ field('amount',tr('Amount or percent','المبلغ أو النسبة'),opts.amount or 0,'number','step=0.001 min=0') }}</div>
+<div class="fields">{{ field('instructions','طرق الدفع والتعليمات',opts.instructions) }}{{ field('instructions_en','Payment options and instructions',opts.instructions_en) }}</div>
+<h4>{{ tr("Availability & pricing","التوفر والتسعير") }}</h4><div class="fields">
+{{ field('weekend',tr('Friday/Saturday price multiplier','معامل سعر الجمعة والسبت'),opts.weekend or 1,'number','step=0.01 min=0.01 max=10') }}
+{% if config.site_type=='hall' %}{{ field('buffer',tr('Preparation time in minutes','وقت التجهيز بالدقائق'),opts.buffer or 0,'number','min=0 max=720') }}
+{% else %}{{ field('minimum',tr('Minimum nights','أقل عدد ليالٍ'),opts.minimum or 1,'number','min=1') }}{% endif %}
+{% if config.site_type=='resort' %}<label><input type="checkbox" name="day_use" {{ 'checked' if opts.day_use }}> {{ tr('Allow day rentals 10:00–18:00','السماح بالحجز النهاري 10–18') }}</label>
+{{ field("day_factor",tr("Day price multiplier","معامل السعر النهاري"),opts.day_factor or 1,"number","step=0.01 min=0.01") }}{% endif %}</div>
+<h4>{{ tr("Verification and messages","التحقق والرسائل") }}</h4>
+<p><label><input name="verify" type="checkbox" {{ 'checked' if opts.verify }} {{ 'disabled' if not otp_ready }}> {{ tr("Require SMS verification for booking and lookup","التحقق بالرسائل للحجز والمتابعة") }}</label></p>
+<label>{{ tr("Opt-in guest updates","تحديثات بموافقة الضيف") }}<select name="channel" class="form-select">
+<option value="">{{ tr("Off","معطل") }}</option>{% for c in ['sms','whatsapp','email'] %}<option {{ 'selected' if opts.channel==c }} value="{{ c }}" {{ 'disabled' if not channel_ready(c) }}>{{ c }}</option>{% endfor %}</select></label>
+<p><label><input name="alerts" type="checkbox" {{ 'checked' if opts.alerts }} {{ 'disabled' if not channel_ready('email') }}> {{ tr("Email admin alerts to the property address","إرسال تنبيهات الإدارة لبريد المنشأة") }}</label></p>
+<fieldset {{ 'disabled' if not admin_wa_enabled }}>
+<label><input type="checkbox" name="whatsapp_alerts" {{ 'checked' if opts.admin_whatsapp }}> {{ tr("Send me new booking requests via Libyan Booking WhatsApp","أوافق على استلام طلبات الحجز الجديدة عبر واتساب منصة Libyan Booking") }}</label>
+<label>{{ tr("Admin recipient number","رقم مستلم التنبيهات") }}<input class="form-control" type="tel" name="alert_phone" dir="ltr" maxlength="32" value="{{ opts.admin_whatsapp or config.contact_phone or '' }}"></label>
+</fieldset>
+<p class="small">{{ tr('Unavailable channels need platform permission and provider setup.','تحتاج القنوات غير المتاحة إلى إذن مالك المنصة وإعداد مزود الخدمة.') }}</p>
+<button class="btn btn-success">{{ tr("Save rules","حفظ القواعد") }}</button></form></article>
+{% elif tab=='design' %}
+<article><form method="post" action="{{ root }}/design">{{ token() }}
+<div class="fields">{{ field('color',tr('Brand color','لون الهوية'),opts.color or '#10685f','color') }}
+<label>{{ tr('Font','الخط') }}<select class="form-select" name="font">{% for key,en,ar in [('modern','Modern','عصري'),('classic','Classic','تقليدي'),('clean','Simple','بسيط')] %}<option value="{{ key }}" {{ 'selected' if key==opts.font }}>{{ tr(en,ar) }}</option>{% endfor %}</select></label>
+{{ field("wa","WhatsApp (+218…)",opts.wa) }}{{ field("banner_ar","شريط الإعلان",opts.banner_ar) }}{{ field("banner_en","Promotional banner",opts.banner_en) }}</div>
+{% for key,title,ar in [('extras','Services, upgrades and package prices','الخدمات والترقيات وأسعار الباقات'),('faq','Frequently asked questions','الأسئلة الشائعة'),('cancellation','Cancellation and refund policy','سياسة الإلغاء والاسترداد')] %}
+<div class="fields"><label>{{ ar }}<textarea class="form-control" dir="rtl" name="{{ key }}">{{ opts.get(key,'') }}</textarea></label>
+<label>{{ title }}<textarea class="form-control" dir="ltr" name="{{ key }}_en">{{ opts.get(key+'_en','') }}</textarea></label></div>{% endfor %}
+<details class="mb-3"><summary>{{ tr("Bookable extras · flat fee per unit","خدمات إضافية للحجز · رسم ثابت لكل وحدة") }}</summary>
+{% for i in range(1,7) %}{% set entry=opts.get('catalog',{}).get(i|string,{}) %}
+<div class="fields">{{ field('service_ar_'~i,'الخدمة '~i,entry.ar) }}{{ field('service_en_'~i,'Service '~i,entry.en) }}{{ field('service_price_'~i,config.currency,entry.price,'number','min=0.001 step=0.001') }}</div>{% endfor %}</details>
+{% if config.billing.white_label %}<label><input type="checkbox" name="hide_brand" {{ 'checked' if opts.hide_brand }}> {{ tr('Hide platform branding','إخفاء علامة المنصة') }}</label>{% endif %}
+<div id="photos">{% for image in sorted_images(config) %}
+<div draggable="true" class="p-2 border-bottom"><input type="hidden" name="photos" value="{{ image.id }}"><img src="{{ image.image_url }}" style="height:65px" alt="">
+<button class="btn btn-light" type="button" onclick="let p=this.parentNode;if(p.previousElementSibling)p.previousElementSibling.before(p)">↑</button>
+<button class="btn btn-light" type="button" onclick="let p=this.parentNode;if(p.nextElementSibling)p.nextElementSibling.after(p)">↓</button></div>{% endfor %}</div>
+<div class="d-flex flex-wrap gap-2 mt-4"><button class="btn btn-outline-dark" formtarget="_blank" name="action" value="preview">{{ tr('Preview','معاينة') }}</button>
+<button class="btn btn-success" name="action" value="save">{{ tr('Publish design','نشر التصميم') }}</button>
+<a href="{{ root }}/qr" class="btn btn-outline-secondary">{{ tr('Download public QR code','تحميل رمز الصفحة العامة') }}</a></div>
+</form></article>
+<script>
+const list=document.getElementById('photos');let active;
+list.querySelectorAll('[draggable]').forEach(node=>{node.ondragstart=()=>active=node;node.ondragover=e=>e.preventDefault();node.ondrop=e=>{e.preventDefault();if(active&&active!==node)node.before(active)}});
+</script>
+{% elif tab=='help' %}
+<article><form action="{{ root }}/ticket" method="post">{{ token() }}<label>{{ tr("Send a question to the platform owner","أرسل استفسارك لمالك المنصة") }}
+<textarea class="form-control" name="text" maxlength="1500" required></textarea></label><button class="btn btn-success">{{ tr("Send","إرسال") }}</button></form></article>
+{% for t in tickets %}<article>{{ t.text }}<p><b>{{ t.answer or tr('Awaiting reply','في انتظار الرد') }}</b></p></article>{% endfor %}
+{% endif %}</main>{% endblock %}

@@ -1,0 +1,278 @@
+"""Guest verification and private booking follow-up."""
+
+import hmac
+import io
+import os
+import re
+import secrets
+from datetime import timedelta
+
+import httpx
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import RedirectResponse
+from jose import JWTError, jwt
+from PIL import Image, ImageOps
+from sqlalchemy.orm import Session
+
+import models
+import notifications
+from core import (
+    ALGORITHM,
+    SECRET_KEY,
+    create_access_token,
+    limiter,
+    log_activity,
+    public_config,
+    secure_cookie_for_request,
+    templates,
+)
+from database import get_db
+from dates import get_current_time
+from localization import context
+
+router = APIRouter()
+
+
+def phone(value):
+    digits = "".join(str(int(c)) for c in (value or "") if c.isdecimal())
+    if digits.startswith("00"):
+        digits = digits[2:]
+    elif digits.startswith("0"):
+        digits = "218" + digits[1:]
+    return "+" + digits
+
+
+def phone_key(value):
+    return hmac.digest(SECRET_KEY.encode(), phone(value).encode(), "sha256").hex()
+
+
+def demo():
+    return (
+        os.getenv("LOCAL_DEMO_OTP") == "yes" and os.getenv("APP_ENV") == "development"
+    )
+
+
+def available():
+    return demo() or (
+        os.getenv("DISABLE_OUTBOUND") != "1"
+        and os.getenv("PILOT_TEST_CLUSTER") != "yes"
+        and all(
+            os.getenv(k)
+            for k in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_VERIFY_SID")
+        )
+    )
+
+
+def verify_service(number, code=None):
+    if not available():
+        raise HTTPException(503, "Phone verification is unavailable")
+    path = "Verifications" if code is None else "VerificationCheck"
+    data = {"To": number}
+    if code is None:
+        data["Channel"] = "sms"
+    else:
+        data["Code"] = code
+    try:
+        r = httpx.post(
+            f"https://verify.twilio.com/v2/Services/{os.environ['TWILIO_VERIFY_SID']}/{path}",
+            data=data,
+            auth=(os.environ["TWILIO_ACCOUNT_SID"], os.environ["TWILIO_AUTH_TOKEN"]),
+            timeout=8,
+        )
+        return r.is_success and r.json()["status"] == (
+            "pending" if code is None else "approved"
+        )
+    except (httpx.HTTPError, KeyError, ValueError):
+        raise HTTPException(503, "Phone verification is unavailable")
+
+
+@router.post("/{extension}/verify-phone")
+@limiter.limit("4/hour")
+def send_phone(
+    request: Request,
+    extension: str,
+    guest_phone: str = Form(..., max_length=32),
+    purpose: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    config = public_config(extension, db)
+    number = phone(guest_phone)
+    if (
+        not config.options.get("verify")
+        or purpose not in {"book", "manage"}
+        or not re.fullmatch(r"\+[1-9]\d{7,14}", number)
+    ):
+        raise HTTPException(400, "Invalid request")
+    tr = context(request)["tr"]
+    code = f"{secrets.randbelow(1000000):06d}" if demo() else None
+    if not code and not verify_service(number):
+        raise HTTPException(400, "Check the phone verification code")
+    from fastapi.responses import JSONResponse
+
+    response = JSONResponse(
+        {
+            "message": ("Demo " + code)
+            if code
+            else tr("Check your SMS", "تحقق من الرسائل النصية")
+        }
+    )
+    challenge = create_access_token(
+        {
+            "purpose": purpose,
+            "number": phone_key(number),
+            "site": config.id,
+            "test": phone_key(code) if code else None,
+        },
+        timedelta(minutes=5),
+    )
+    response.set_cookie(
+        "verification",
+        challenge,
+        max_age=300,
+        httponly=True,
+        secure=secure_cookie_for_request(request),
+        samesite="strict",
+        path=request.state.public_path or "/",
+    )
+    return response
+
+
+def check_phone(request, config, value, code, purpose):
+    if not config.options.get("verify"):
+        return
+    try:
+        data = jwt.decode(
+            request.cookies.get("verification", ""), SECRET_KEY, algorithms=[ALGORITHM]
+        )
+        if (
+            data.get("site") == config.id
+            and data.get("purpose") == purpose
+            and data.get("number") == phone_key(value)
+            and re.fullmatch("[0-9]{4,10}", code)
+        ):
+            if demo() and data.get("test") == phone_key(code):
+                return
+            if not demo() and verify_service(phone(value), code):
+                return
+    except JWTError:
+        pass
+    raise HTTPException(403, "Check the phone verification code")
+
+
+@router.get("/{extension}/manage")
+def manage(request: Request, extension: str, db: Session = Depends(get_db)):
+    return templates.TemplateResponse(
+        request=request,
+        name="manage.html",
+        context={"config": public_config(extension, db), "purpose": "manage"},
+    )
+
+
+@router.post("/{extension}/manage")
+@limiter.limit("6/minute")
+def retrieve(
+    request: Request,
+    extension: str,
+    booking_code: str = Form(..., max_length=50),
+    guest_phone: str = Form(..., max_length=32),
+    otp: str = Form("", max_length=10),
+    db: Session = Depends(get_db),
+):
+    from routers.public import issue_receipt
+
+    config = public_config(extension, db)
+    check_phone(request, config, guest_phone, otp, "manage")
+    booking = (
+        db.query(models.Booking)
+        .filter_by(site_config_id=config.id, booking_code=booking_code.upper().strip())
+        .first()
+    )
+    if (
+        not booking
+        or len(phone(guest_phone)) < 8
+        or not hmac.compare_digest(
+            phone_key(guest_phone), phone_key(booking.guest_phone)
+        )
+    ):
+        raise HTTPException(404, "Check your booking code and phone")
+    return issue_receipt(request, config, [booking])
+
+
+def proof_image(upload):
+    if not upload:
+        raise HTTPException(400, "Invalid request")
+    raw = upload.file.read(5 * 1024 * 1024 + 1)
+    try:
+        if len(raw) > 5 * 1024 * 1024:
+            raise ValueError()
+        with Image.open(io.BytesIO(raw)) as img:
+            if (
+                img.format not in {"JPEG", "PNG", "WEBP"}
+                or img.width * img.height > 15000000
+            ):
+                raise ValueError()
+            image = ImageOps.exif_transpose(img).convert("RGB")
+            image.thumbnail((1800, 1800))
+            out = io.BytesIO()
+            image.save(out, "JPEG", quality=88)
+            return out.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise HTTPException(400, "Invalid request")
+
+
+@router.post("/{extension}/receipt/{receipt_id}/request")
+@limiter.limit("10/hour")
+def submit(
+    request: Request,
+    extension: str,
+    receipt_id: str,
+    booking_id: int = Form(...),
+    kind: str = Form(...),
+    details: str = Form("", max_length=1000),
+    proof: UploadFile | None = File(None),
+    db: Session = Depends(get_db),
+):
+    from routers.public import receipt_rows
+
+    config = public_config(extension, db)
+    allowed = receipt_rows(request, config, receipt_id, db)
+    b = next((b for b in allowed if b.id == booking_id), None)
+    if not b:
+        raise HTTPException(404)
+    db.refresh(b, with_for_update=True)
+    if kind == "unsubscribe":
+        if (b.terms or {}).get("updates"):
+            b.terms = {**b.terms, "updates": ""}
+            log_activity(
+                db, config.id, "Guest", "Notifications", b.booking_code, "Disabled"
+            )
+            db.commit()
+        return RedirectResponse(
+            f"{request.state.public_path}/receipt/{receipt_id}", 303
+        )
+    if b.status not in {"pending", "confirmed"} or (
+        b.status == "pending" and b.hold_until <= get_current_time()
+    ):
+        raise HTTPException(409, "This reservation is closed")
+    if kind not in {"proof", "cancel", "change"} or (
+        kind == "change" and not details.strip()
+    ):
+        raise HTTPException(400, "Invalid request")
+    if (
+        db.query(models.GuestAction.id)
+        .filter_by(booking_id=b.id, kind=kind, result="open")
+        .first()
+    ):
+        raise HTTPException(409, "Invalid request")
+    image = proof_image(proof) if kind == "proof" else None
+    db.add(
+        models.GuestAction(
+            booking_id=b.id, kind=kind, text=details.strip(), image=image
+        )
+    )
+    notifications.record(db.connection(), b, kind)
+    log_activity(db, config.id, "Guest", kind, b.booking_code, "Review requested")
+    db.commit()
+    return RedirectResponse(
+        f"{request.state.public_path}/receipt/{receipt_id}?sent=1", 303
+    )

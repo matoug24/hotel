@@ -1,0 +1,13 @@
+<div class="mb-3">
+<label for="listing_language" class="form-label fw-bold">{{ tr("Public listing language","لغة صفحة المنشأة العامة") }}</label>
+<select class="form-select" id="listing_language" name="listing_language">
+{% for value,en,ar in [('both_ar','Both · Arabic first','اللغتان · العربية أولاً'),('both_en','Both · English first','اللغتان · الإنجليزية أولاً'),('ar','Arabic only','العربية فقط'),('en','English only','الإنجليزية فقط')] %}
+<option value="{{ value }}" {{ 'selected' if config.listing_language==value }}>{{ tr(en,ar) }}</option>
+{% endfor %}
+</select><small class="text-muted">{{ tr("Staff can still choose either language. Add translated property text below.","يمكن للموظفين اختيار أي لغة. أضف نصوص المنشأة المترجمة أدناه.") }}</small>
+</div>
+<details class="mb-3"><summary>{{ tr("English content · blank fields use the main text","المحتوى الإنجليزي · تُعرض النصوص الأساسية عند ترك الحقول فارغة") }}</summary>
+{% for key,field,label in [('name','hotel_name',tr('Name','الاسم')),('highlights','highlights',tr('Tagline','الشعار')),('about','about_description',tr('Description','الوصف')),('rules','rules',tr('Rules','القواعد')),('amenities','amenities_list',tr('Amenities','المرافق')),('message','booking_success_message',tr('Payment instructions','تعليمات الدفع')),('address','address',tr('Address','العنوان'))] %}
+<label class="d-block">{{ label }}<textarea class="form-control mb-2" name="english_{{ key }}" dir="ltr">{{ (config.english or {}).get(field,'') }}</textarea></label>
+{% endfor %}
+</details>

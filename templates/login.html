@@ -1,36 +1,40 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ lang }}" dir="{{ direction }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - {{ hotel_name }}</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <title>{{ tr("Login -", "دخول") }} {{ hotel_name }}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap{{ ".rtl" if lang=="ar" else "" }}.min.css" rel="stylesheet">
     <style>
-        body { background-color: #f8f9fa; display: flex; justify-content: center; align-items: center; height: 100vh; }
+        body { background-color: #f8f9fa; display: flex; justify-content: center; align-items: center; min-height: 100vh;flex-direction:column; }
         .login-card { width: 100%; max-width: 400px; padding: 2rem; background: white; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
         .btn-login { width: 100%; padding: 10px; font-weight: bold; }
     </style>
+<link href="/static/css/pilot.css" rel="stylesheet">
 </head>
 <body>
+{% include "language.html" %}
     <div class="login-card text-center">
         <h3 class="mb-4">{{ hotel_name }}</h3>
-        <p class="text-muted mb-4">Secure Access</p>
+        <p class="text-muted mb-4">{{ tr("Secure Access", "دخول آمن") }}</p>
         
-        <form action="{{ action_url }}" method="post">
+        <form action="{{ action_url }}" method="post">{{ csrf_input(request)|safe }}
             <input type="hidden" name="context" value="{{ context }}">
             <div class="mb-3 text-start">
-                <label class="form-label">Username</label>
+                <label class="form-label">{{ tr("Username", "اسم المستخدم") }}</label>
                 <input type="text" name="username" class="form-control" required autofocus>
             </div>
             <div class="mb-4 text-start">
-                <label class="form-label">Password</label>
+                <label class="form-label">{{ tr("Password", "كلمة المرور") }}</label>
                 <input type="password" name="password" class="form-control" required>
             </div>
-            <button class="btn btn-primary btn-login">Sign In</button>
+            <input name="code" class="form-control mb-3" placeholder="{{ tr('Authenticator code · if enabled','رمز المصادقة عند التفعيل') }}" autocomplete="one-time-code" inputmode="numeric">
+            {% if context!='owner' %}<a class="d-block mb-3" href="/{{ context }}/recover">{{ tr('Recover account','استعادة الحساب') }}</a>{% endif %}
+            <button class="btn btn-primary btn-login">{{ tr("Sign In", "تسجيل الدخول") }}</button>
         </form>
         
         {% if request.query_params.error %}
-        <div class="alert alert-danger mt-3">{{ request.query_params.error }}</div>
+        <div class="alert alert-danger mt-3">{{ message(request.query_params.error) }}</div>
         {% endif %}
     </div>
 </body>

@@ -1,0 +1,28 @@
+<div id="domain-{{ c.id }}" style="min-width:225px">
+<a href="/{{ c.extension }}" target="_blank" rel="noopener" dir="ltr">/{{ c.extension }}</a>
+{% if c.domain_state in ['verified','active'] %}
+<br><a href="https://{{ c.custom_domain }}/" dir="ltr" target="_blank" rel="noopener">{{ c.custom_domain }} ↗</a>
+<span class="badge bg-{{ 'success' if c.domain_state=='active' else 'secondary' }}">{{ tr("Live","فعال") if c.domain_state=='active' else tr("Preview","معاينة") }}</span>
+{% endif %}
+<details class="mt-2" {% if c.domain_state in ['pending','verified'] %}open{% endif %}>
+<summary>{{ tr("Custom domain","نطاق مخصص") }}</summary>
+<form class="small mt-2 text-wrap" action="/owner/domain" method="post" style="max-width:310px;overflow-wrap:anywhere">
+{{ csrf_input(request) }}
+<input type="hidden" name="config_id" value="{{ c.id }}">
+{% if not c.custom_domain %}
+<input name="domain" class="form-control form-control-sm mb-2" dir="ltr" placeholder="yasmine.com" aria-label="{{ tr('Domain','النطاق') }}" required maxlength="235">
+<button name="action" value="connect" class="btn btn-sm btn-primary">{{ tr("Get DNS records","عرض سجلات DNS") }}</button>
+{% else %}
+<input type="hidden" name="domain" value="{{ c.custom_domain }}">
+{% if c.domain_state=='pending' %}
+<p>{{ tr("Add both records at the domain provider. Keep the original listing live while DNS updates.","أضف السجلين لدى مزود النطاق. يظل الرابط الأصلي فعالاً أثناء التحديث.") }}</p>
+<div dir="ltr"><b>A</b> {{ c.custom_domain }}<br><code>{{ public_ip or 'PUBLIC_IPV4' }}</code><br>
+<b>TXT</b> _libyanbooking.{{ c.custom_domain }}<br><code>{{ c.domain_key }}</code></div>
+<button class="btn btn-sm btn-primary mt-2" name="action" value="verify">{{ tr("Verify DNS","تحقق من النطاق") }}</button>
+{% elif c.domain_state=='verified' %}
+<p>{{ tr("Open the HTTPS preview above. Once it works, activate the redirect from the original listing.","افتح رابط المعاينة الآمن أعلاه، وعند نجاحه فعّل التحويل من الرابط الأصلي.") }}</p>
+<button class="btn btn-sm btn-primary" name="action" value="activate">{{ tr("Activate redirect","تفعيل التحويل") }}</button>
+{% else %}<p>{{ tr("The original listing redirects here. Staff keep their existing login.","يتم تحويل الرابط الأصلي إلى هذا النطاق. يبقى دخول الموظفين كما هو.") }}</p>{% endif %}
+<button class="btn btn-sm btn-outline-danger mt-2" name="action" value="disconnect" onclick="return confirm('{{ tr("Remove domain and use original link?","إلغاء النطاق والعودة للرابط الأصلي؟") }}')">{{ tr("Disconnect","فصل النطاق") }}</button>
+{% endif %}
+</form></details></div>

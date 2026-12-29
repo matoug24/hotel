@@ -1,26 +1,28 @@
-import os
+import hashlib
+import hmac
 import io
-import pytz
 import logging
-from datetime import datetime, timedelta, timezone
+import os
+import secrets
+from datetime import timedelta
 from typing import Optional
 
-from fastapi import Request, HTTPException, Depends, UploadFile
-from fastapi.templating import Jinja2Templates
-
-from passlib.context import CryptContext
-from jose import JWTError, jwt
-from PIL import Image
 from dotenv import load_dotenv
+from fastapi import Depends, HTTPException, Request, UploadFile
+from fastapi.templating import Jinja2Templates
+from jose import JWTError, jwt
+from markupsafe import Markup, escape
+from passlib.context import CryptContext
+from PIL import Image
 
 # Rate Limiting Utilities
 from slowapi import Limiter
 from slowapi.util import get_remote_address
+from sqlalchemy.orm import Session
 
 import models
 from database import get_db
-from sqlalchemy.orm import Session
-from sqlalchemy import func # ADDED: Required for check_inventory_availability
+from dates import get_current_time
 
 # --- CONFIGURATION ---
 load_dotenv()
@@ -29,143 +31,230 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
 MAX_FILE_SIZE_MB = 5
-LIBYA_TZ = pytz.timezone('Africa/Tripoli')
+
+
+CSRF_COOKIE_NAME = "csrf_token"
+CSRF_FORM_FIELD = "csrf_token"
+CSRF_HEADER_NAME = "x-csrf-token"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
+
+if not OWNER_HASH:
+    raise RuntimeError("OWNER_HASH must be set")
+if os.getenv("APP_ENV") == "production" and (
+    not SECRET_KEY or len(SECRET_KEY) < 32 or not OWNER_HASH.startswith("$argon2")
+):
+    raise RuntimeError("Configure a strong SECRET_KEY and Argon2 OWNER_HASH")
+if not SECRET_KEY:
+    raise RuntimeError("SECRET_KEY must be set")
 
 # --- LOGGING ---
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("hotel_app")
 
 # --- COMMON OBJECTS ---
-templates = Jinja2Templates(directory="templates")
+import localization
+
+templates = Jinja2Templates(
+    directory="templates", context_processors=[localization.context]
+)
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 
 # --- LIMITER INSTANCE ---
 limiter = Limiter(key_func=get_remote_address, default_limits=["100/minute"])
 
-# --- HELPER FUNCTIONS ---
-def get_current_time():
-    return datetime.now(LIBYA_TZ)
 
-def log_activity(db: Session, config_id: int, user: str, action: str, target: str, details: str):
-    safe_details = (details[:495] + '..') if len(details) > 500 else details
-    
-    ts = get_current_time().replace(tzinfo=None) 
-    new_log = models.AuditLog(site_config_id=config_id, timestamp=ts, user=user, action=action, target=target, details=safe_details)
+# --- HELPER FUNCTIONS ---
+def _csrf_signature(raw_token: str):
+    return hmac.new(
+        SECRET_KEY.encode("utf-8"), raw_token.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
+def create_csrf_token():
+    raw_token = secrets.token_urlsafe(32)
+    return f"{raw_token}.{_csrf_signature(raw_token)}"
+
+
+def validate_csrf_token(token: Optional[str]):
+    if not token or not token.isascii() or "." not in token:
+        return False
+    raw_token, signature = token.rsplit(".", 1)
+    if not raw_token or not signature:
+        return False
+    return hmac.compare_digest(signature, _csrf_signature(raw_token))
+
+
+def get_request_csrf_token(request: Request):
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    if validate_csrf_token(cookie_token):
+        return cookie_token
+    return create_csrf_token()
+
+
+def csrf_token(request: Request):
+    return getattr(request.state, "csrf_token", "") or get_request_csrf_token(request)
+
+
+def csrf_input(request: Request):
+    token = escape(csrf_token(request))
+    return Markup(f'<input type="hidden" name="{CSRF_FORM_FIELD}" value="{token}">')
+
+
+async def verify_csrf(request: Request):
+    if request.method in SAFE_METHODS:
+        return
+
+    # The mobile API never accepts ambient browser credentials.
+    if (
+        request.url.path.startswith("/mobile/v1/")
+        and request.headers.get("content-type", "").split(";")[0] == "application/json"
+    ):
+        return
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    submitted_token = request.headers.get(CSRF_HEADER_NAME)
+
+    if not submitted_token:
+        form = await request.form()
+        submitted_token = form.get(CSRF_FORM_FIELD)
+
+    if (
+        not validate_csrf_token(cookie_token)
+        or not submitted_token
+        or not str(submitted_token).isascii()
+        or not hmac.compare_digest(cookie_token, str(submitted_token))
+    ):
+        raise HTTPException(status_code=403, detail="Invalid CSRF token")
+
+
+templates.env.globals["csrf_input"] = csrf_input
+templates.env.globals["csrf_token"] = csrf_token
+
+
+def log_activity(
+    db: Session, config_id: int, user: str, action: str, target: str, details: str
+):
+    safe_details = (details[:495] + "..") if len(details) > 500 else details
+
+    ts = get_current_time().replace(tzinfo=None)
+    new_log = models.AuditLog(
+        site_config_id=config_id,
+        timestamp=ts,
+        user=user,
+        action=action,
+        target=target,
+        details=safe_details,
+    )
     db.add(new_log)
 
-def calculate_price(db: Session, config_id: int, room_id: int, start: datetime, end: datetime, count: int):
-    room = db.query(models.RoomType).filter(models.RoomType.id == room_id, models.RoomType.site_config_id == config_id).first()
-    if not room: return 0.0
-    
-    total = 0.0; curr = start
-    while curr < end:
-        # Check for season overlap
-        season = db.query(models.SeasonalRate).filter(
-            models.SeasonalRate.site_config_id == config_id, 
-            models.SeasonalRate.room_type_id == room_id, 
-            models.SeasonalRate.start_date <= curr.date(), 
-            models.SeasonalRate.end_date >= curr.date()
-        ).first()
-        
-        # Fallback to global season
-        if not season: 
-            season = db.query(models.SeasonalRate).filter(
-                models.SeasonalRate.site_config_id == config_id, 
-                models.SeasonalRate.room_type_id == None, 
-                models.SeasonalRate.start_date <= curr.date(), 
-                models.SeasonalRate.end_date >= curr.date()
-            ).first()
-            
-        price = room.price_per_night * (season.multiplier if season else 1.0)
-        total += price
-        curr += timedelta(days=1)
-    return total * count
 
-def check_inventory_availability(db: Session, config_id: int, room_type_id: int, start_date: datetime, end_date: datetime, total_qty: int):
-    """
-    Checks if enough rooms are available for the given date range.
-    Returns (True/False, available_count).
-    """
-    curr = start_date
-    min_availability = total_qty
-    
-    while curr < end_date:
-        next_day = curr + timedelta(days=1)
-        
-        # Count confirmed/pending bookings that overlap with this specific day/slot
-        occupied_count = db.query(func.count(models.Booking.id)).filter(
-            models.Booking.site_config_id == config_id, 
-            models.Booking.room_type_id == room_type_id, 
-            models.Booking.status.in_(['confirmed', 'pending', 'checked_in']), 
-            models.Booking.check_in < next_day, 
-            models.Booking.check_out > curr
-        ).scalar()
-        
-        # Count maintenance blocks
-        blocked_count = db.query(func.sum(models.MaintenanceBlock.qty_blocked)).filter(
-            models.MaintenanceBlock.room_type_id == room_type_id, 
-            models.MaintenanceBlock.start_date < next_day.date(), 
-            models.MaintenanceBlock.end_date > curr.date()
-        ).scalar() or 0
-        
-        available_tonight = total_qty - occupied_count - blocked_count
-        
-        if available_tonight <= 0: return False, 0
-        if available_tonight < min_availability: min_availability = available_tonight
-        
-        curr = next_day
-        
-    return True, min_availability
-
-def validate_and_save_image(upload_file: UploadFile, destination: str, target_type: str):
-    upload_file.file.seek(0, 2); file_size = upload_file.file.tell(); upload_file.file.seek(0)
-    if file_size > MAX_FILE_SIZE_MB * 1024 * 1024: raise HTTPException(status_code=400, detail=f"File too large. Max size is {MAX_FILE_SIZE_MB}MB")
+def validate_and_save_image(
+    upload_file: UploadFile, destination: str, target_type: str
+):
+    upload_file.file.seek(0, 2)
+    file_size = upload_file.file.tell()
+    upload_file.file.seek(0)
+    if file_size > MAX_FILE_SIZE_MB * 1024 * 1024:
+        raise HTTPException(
+            status_code=400, detail=f"File too large. Max size is {MAX_FILE_SIZE_MB}MB"
+        )
     content = upload_file.file.read()
-    try: img = Image.open(io.BytesIO(content)); img.verify(); img = Image.open(io.BytesIO(content))
-    except Exception: raise HTTPException(status_code=400, detail="Invalid image file")
-    if img.mode != 'RGB': img = img.convert('RGB')
-    if target_type == 'hero': ar = img.width/img.height; w = int(450*ar); img = img.resize((w, 450), Image.Resampling.LANCZOS)
-    else: img.thumbnail((250, 250))
-    img.save(destination, quality=85, optimize=True)
+    from PIL import ImageOps
+
+    try:
+        with Image.open(io.BytesIO(content)) as source:
+            if source.width * source.height > 24000000 or source.format not in {
+                "JPEG",
+                "WEBP",
+                "PNG",
+            }:
+                raise ValueError()
+            img = ImageOps.exif_transpose(source).convert("RGB")
+            img.thumbnail(
+                {"hero": (1920, 1080), "logo": (420, 180)}.get(
+                    target_type, (1100, 800)
+                ),
+                Image.Resampling.LANCZOS,
+            )
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            img.save(destination, quality=85, optimize=True)
+    except (ValueError, OSError, Image.DecompressionBombError):
+        raise HTTPException(400, "Use a valid JPEG, WebP or PNG under 24 megapixels")
+
 
 # --- AUTHENTICATION ---
+def secure_cookie_for_request(request: Request):
+    host = request.url.hostname or ""
+    return request.url.scheme == "https" or host not in {"localhost", "127.0.0.1"}
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     to_encode = data.copy()
-    
+
     now = get_current_time()
-    if expires_delta: 
+    if expires_delta:
         expire = now + expires_delta
-    else: 
+    else:
         expire = now + timedelta(minutes=15)
-    
+
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
+
 def get_current_user_token(request: Request):
     token = request.cookies.get("access_token")
-    if not token: return None
-    if token.startswith("Bearer "): token = token.split(" ")[1]
+    if not token:
+        return None
+    if token.startswith("Bearer "):
+        token = token.split(" ")[1]
     return token
+
 
 def verify_session(request: Request, db: Session):
     token = get_current_user_token(request)
-    if not token: 
-        return None 
+    if not token:
+        return None
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         username: str = payload.get("sub")
         role: str = payload.get("role")
         config_id = payload.get("config_id")
-        
-        if username is None: 
+
+        if (
+            not payload.get("sid")
+            or not db.query(models.LoginEvent.id)
+            .filter_by(token=payload["sid"], user_id=payload.get("uid"), revoked=False)
+            .first()
+        ):
             return None
-        if role == "admin_owner":
-            return {"config": None, "user": models.User(username="SiteOwner", role="admin"), "is_owner": True}
-            
-        user = db.query(models.User).filter(models.User.username == username,
-                                            models.User.site_config_id == config_id).first()
-        if user is None: return None
-        
+        if username is None:
+            return None
+        if (
+            role == "admin_owner"
+            and username == "owner"
+            and payload.get("platform") is True
+        ):
+            return {
+                "config": None,
+                "user": models.User(username="SiteOwner", role="admin"),
+                "is_owner": True,
+            }
+
+        user = (
+            db.query(models.User)
+            .filter(
+                models.User.username == username,
+                models.User.site_config_id == config_id,
+            )
+            .first()
+        )
+        if (
+            user is None
+            or user.role not in {"admin", "staff"}
+            or user.id != payload.get("uid")
+            or user.session_version != payload.get("version")
+        ):
+            return None
+
         path = request.url.path
         parts = path.split("/")
 
@@ -173,15 +262,23 @@ def verify_session(request: Request, db: Session):
             ext_in_url = parts[1]
             if user.config.extension != ext_in_url:
                 return None
-                    
+
         return {"config": user.config, "user": user, "is_owner": False}
-    except JWTError: return None
+    except JWTError:
+        return None
+
 
 # Dependencies
 def get_config(extension: str, db: Session = Depends(get_db)):
-    config = db.query(models.SiteConfig).filter(models.SiteConfig.extension == extension).first()
-    if not config: raise HTTPException(status_code=404, detail="Hotel not found")
+    config = (
+        db.query(models.SiteConfig)
+        .filter(models.SiteConfig.extension == extension)
+        .first()
+    )
+    if not config:
+        raise HTTPException(status_code=404, detail="Hotel not found")
     return config
+
 
 def verify_hotel_admin(request: Request, db: Session = Depends(get_db)):
     session_data = verify_session(request, db)
@@ -193,51 +290,75 @@ def verify_hotel_admin(request: Request, db: Session = Depends(get_db)):
         if len(parts) > 1 and parts[1]:
             login_url = f"/{parts[1]}/login"
         raise HTTPException(status_code=303, headers={"Location": login_url})
-        
-    if session_data['is_owner']:
+
+    if session_data["is_owner"]:
         path = request.url.path
         parts = path.split("/")
         if len(parts) > 1 and parts[1]:
             ext = parts[1]
-            config = db.query(models.SiteConfig).filter(
-                models.SiteConfig.extension == ext
-            ).first()
-            if config: session_data['config'] = config
+            config = (
+                db.query(models.SiteConfig)
+                .filter(models.SiteConfig.extension == ext)
+                .first()
+            )
+            if not config:
+                raise HTTPException(404, "Property not found")
+            session_data["config"] = config
+            if request.url.path.rstrip("/") == f"/{ext}/admin":
+                log_activity(
+                    db, config.id, "Owner", "Support access", ext, "Opened dashboard"
+                )
+                db.commit()
     return session_data
+
 
 def verify_owner(request: Request, db: Session = Depends(get_db)):
     session_data = verify_session(request, db)
-    if not session_data or not session_data['is_owner']:
-         raise HTTPException(status_code=303, headers={"Location": "/owner_login"})
+    if not session_data or not session_data["is_owner"]:
+        raise HTTPException(status_code=303, headers={"Location": "/owner_login"})
     return True
+
 
 def process_expired_bookings(db: Session, config_id: Optional[int] = None):
     try:
         now_libya = get_current_time()
-        query = db.query(models.Booking).filter(models.Booking.status == 'pending')
-        
+        query = (
+            db.query(models.Booking)
+            .filter_by(status="pending")
+            .filter(models.Booking.hold_until <= now_libya)
+        )
         if config_id:
-            query = query.filter(models.Booking.site_config_id == config_id)
-            
-        pending_bookings = query.all()
-        
-        for b in pending_bookings:
-            hours = b.config.booking_expiration_hours
-            created_at = b.created_at
-            
-            if created_at.tzinfo is None:
-                created_at = LIBYA_TZ.localize(created_at)
-            else:
-                created_at = created_at.astimezone(LIBYA_TZ)
-            
-            cutoff_time = created_at + timedelta(hours=hours)
-            
-            if cutoff_time < now_libya:
-                b.status = 'cancelled'
-                b.notes = (b.notes or "") + "\n[System] Auto-Cancelled (Expired)"
-                log_activity(db, b.site_config_id, "System", "Auto-Cancel", b.booking_code, "Booking time expired")
-        
+            query = query.filter_by(site_config_id=config_id)
+        for booking in query.with_for_update(skip_locked=True):
+            booking.status = "cancelled"
+            log_activity(
+                db,
+                booking.site_config_id,
+                "System",
+                "Auto-cancel",
+                booking.booking_code,
+                "Payment deadline expired",
+            )
         db.commit()
-    except Exception as e:
-        print(f"Expiration Check Error: {e}")
+    except Exception:
         db.rollback()
+        logger.exception("Expiration check failed")
+
+
+def set_password(user, password):
+    if not 10 <= len(password) <= 128:
+        raise HTTPException(400, "Passwords must be 10–128 characters")
+    user.password_hash = pwd_context.hash(password)
+    user.session_version += 1
+
+
+def public_config(extension, db, *, lock=False):
+    query = db.query(models.SiteConfig).filter_by(
+        extension=extension, is_active=True, suspended=False
+    )
+    if lock:
+        query = query.populate_existing().with_for_update()
+    config = query.first()
+    if not config:
+        raise HTTPException(404, "الصفحة غير متاحة حالياً")
+    return config

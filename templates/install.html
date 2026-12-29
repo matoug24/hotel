@@ -1,0 +1,24 @@
+<link rel="manifest" crossorigin="use-credentials" href="/{{ config.extension }}/admin/manifest.webmanifest">
+<button id="installManager" hidden class="btn btn-sm btn-outline-secondary">{{ tr("Install app","تثبيت التطبيق") }}</button>
+{% if user.role=='admin' and user.id %}<button id="enableAlerts" hidden class="btn btn-sm btn-outline-success">{{ tr("Android notifications","إشعارات أندرويد") }}</button>{% endif %}
+<script>
+if('serviceWorker' in navigator){
+ const prefix='/{{ config.extension }}/',install=document.getElementById('installManager'), alerts=document.getElementById('enableAlerts');
+ window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault();install.hidden=false;install.onclick=()=>{e.prompt();install.hidden=true}; });
+ navigator.serviceWorker.register(prefix+"admin/sw.js",{scope:prefix}).then(async ()=>{
+    if(!alerts || !('PushManager' in window))return;
+    const resp=await fetch(prefix+"admin/api/web-key");if(!resp.ok)return;
+    const {key}=await resp.json();if(!key)return;
+    alerts.hidden=false;
+    alerts.onclick=async()=>{
+        try {
+            const worker=await navigator.serviceWorker.ready;
+            const sub=await worker.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+            const result=await fetch(prefix+"admin/api/subscribe",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":{{ csrf_token(request)|tojson }}},body:JSON.stringify(sub)});
+            if(!result.ok || result.redirected)throw Error();
+            alerts.textContent="{{ tr('Notifications enabled','تم تفعيل الإشعارات') }}";
+        } catch { alerts.textContent="{{ tr('Check permissions and retry','راجع الأذونات وحاول مجدداً') }}"; }
+    };
+ }).catch(()=>{});
+}
+</script>

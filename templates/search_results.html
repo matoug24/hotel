@@ -1,9 +1,9 @@
 {% extends "base_public.html" %}
 {% block content %}
 <div class="container section-padding">
-    <h2 class="section-title">نتائج البحث</h2>
+    <h2 class="section-title">{{ tr("Search results", "نتائج البحث") }}</h2>
     <div class="alert alert-info text-center mb-5">
-        عرض الغرف المتاحة من <strong>{{ check_in }}</strong> إلى <strong>{{ check_out }}</strong> لـ <strong>{{ guests }}</strong> ضيوف.
+        {{ tr("Available rooms from", "عرض الغرف المتاحة من") }} <strong>{{ check_in }}</strong> {{ tr("to", "إلى") }} <strong>{{ check_out }}</strong> {{ tr("for", "لـ") }} <strong>{{ guests }}</strong> {{ tr("guests.", "ضيوف.") }}
     </div>
 
     <div class="row">
@@ -13,28 +13,28 @@
                 {% if room.images %}
                 <img src="{{ room.images[0].image_url }}" class="room-img" style="height: 200px;">
                 {% else %}
-                <img src="https://via.placeholder.com/400x250?text=No+Image" class="room-img" style="height: 200px;">
+                <img src="/static/venue.svg" class="room-img" style="height: 200px;">
                 {% endif %}
                 
                 <div class="card-body-custom d-flex flex-column">
                     <div class="d-flex justify-content-between align-items-center mb-2">
-                        <h5 class="mb-0 fw-bold">{{ room.name }}</h5>
+                        <h5 class="mb-0 fw-bold">{{ copy_for(room,'name') }}</h5>
                         <span class="badge bg-secondary"><i class="bi bi-people"></i> {{ room.capacity }}</span>
                     </div>
                     
                     <div class="my-3">
-                        <h4 class="text-success fw-bold">${{ room.dynamic_total }}</h4>
-                        <small class="text-muted">السعر الإجمالي للإقامة</small>
+                        <h4 class="text-success fw-bold">{{ config.currency }} {{ room.dynamic_total }}</h4>
+                        <small class="text-muted">{{ tr("Total for the stay ·", "السعر الإجمالي للإقامة ·") }} {{ room.needed }} {{ tr("room(s)","غرفة") }}</small>
                     </div>
                     
-                    <a href="/{{ config.extension }}/book/{{ room.id }}?check_in={{ check_in }}&check_out={{ check_out }}&guests={{ guests }}" class="btn-primary-custom mt-auto">اختر الغرفة</a>
+                    <a href="{{ public_path }}/book/{{ room.id }}?check_in={{ check_in }}&check_out={{ check_out }}&guests={{ guests }}" class="btn-primary-custom mt-auto">{{ tr("Choose room", "اختر الغرفة") }}</a>
                 </div>
             </div>
         </div>
         {% else %}
         <div class="col-12 text-center">
-            <h4 class="text-muted">لا توجد غرف متاحة لهذه التواريخ/المعايير.</h4>
-            <a href="/{{ config.extension }}" class="btn btn-secondary mt-3">جرب تواريخ مختلفة</a>
+            <h4 class="text-muted">{{ tr("No rooms match your dates and party size.", "لا توجد غرف متاحة لهذه التواريخ/المعايير.") }}</h4>
+            <a href="{{ public_path or '/' }}" class="btn btn-secondary mt-3">{{ tr("Try other dates", "جرب تواريخ مختلفة") }}</a>
         </div>
         {% endfor %}
     </div>

@@ -4,7 +4,7 @@
     <div class="row justify-content-center">
         <div class="col-md-8">
             <div class="content-card p-4">
-                <h3 class="section-title text-start mb-4">أكمل حجزك</h3>
+                <h3 class="section-title text-start mb-4">{{ tr("Complete your reservation", "أكمل حجزك") }}</h3>
                 
                 <div class="mb-4 bg-light rounded overflow-hidden">
                     <div class="row g-0">
@@ -21,88 +21,90 @@
                                 {% if room.images|length > 1 %}
                                 <button class="carousel-control-prev" type="button" data-bs-target="#bookingRoomCarousel" data-bs-slide="prev">
                                     <span class="carousel-control-prev-icon" aria-hidden="true"></span>
-                                    <span class="visually-hidden">السابق</span>
+                                    <span class="visually-hidden">{{ tr("Previous", "السابق") }}</span>
                                 </button>
                                 <button class="carousel-control-next" type="button" data-bs-target="#bookingRoomCarousel" data-bs-slide="next">
                                     <span class="carousel-control-next-icon" aria-hidden="true"></span>
-                                    <span class="visually-hidden">التالي</span>
+                                    <span class="visually-hidden">{{ tr("Next", "التالي") }}</span>
                                 </button>
                                 {% endif %}
                             </div>
                             {% else %}
-                            <img src="https://via.placeholder.com/400x300?text=No+Image" class="w-100 h-100" style="object-fit: cover; min-height: 250px;">
+                            <img src="/static/venue.svg" class="w-100 h-100" style="object-fit: cover; min-height: 250px;">
                             {% endif %}
                         </div>
                         
                         <div class="col-md-7 p-4">
-                            <h4 class="fw-bold mb-2">{{ room.name }}</h4>
+                            <h4 class="fw-bold mb-2">{{ copy_for(room,'name') }}</h4>
                             <div class="mb-3">
-                                <span class="badge bg-secondary me-2"><i class="bi bi-people-fill"></i> السعة: {{ room.capacity }}</span>
-                                <span class="badge bg-success"><i class="bi bi-tag-fill"></i> ${{ room.price_per_night }} / ليلة</span>
+                                <span class="badge bg-secondary me-2"><i class="bi bi-people-fill"></i> {{ tr("Capacity", "السعة:") }} {{ room.capacity }}</span>
+                                <span class="badge bg-success"><i class="bi bi-tag-fill"></i> {{ config.currency }} {{ room.price_per_night }} {{ tr("/ night", "/ ليلة") }}</span>
                             </div>
-                            <p class="text-muted small mb-0" style="white-space: pre-line;">{{ room.description }}</p>
+                            <p class="text-muted small mb-0" style="white-space: pre-line;">{{ copy_for(room,'description') }}</p>
                         </div>
                     </div>
                 </div>
 
                 {% if error %}
-                <div class="alert alert-danger">{{ error }}</div>
+                <div class="alert alert-danger">{{ message(error) }}</div>
                 {% endif %}
 
-                <form action="/{{ config.extension }}/book/confirm" method="post" id="bookingForm">
+                <form action="{{ public_path }}/book/confirm" method="post" id="bookingForm">{{ csrf_input(request) }}<input type="hidden" name="request_key" value="{{ request_key }}">
                     <input type="hidden" name="room_id" value="{{ room.id }}" id="roomId">
                     <input type="hidden" name="extension" value="{{ config.extension }}" id="extensionId">
                     
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label fw-bold">تاريخ الوصول</label>
-                            <input type="date" name="check_in" id="checkIn" class="form-control" value="{{ prefill_check_in }}" required>
+                            <label class="form-label fw-bold">{{ tr("Arrival", "تاريخ الوصول") }}</label>
+                            <input type="date" min="{{ local_today }}" name="check_in" id="checkIn" class="form-control" value="{{ prefill_check_in }}" required>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label fw-bold">تاريخ المغادرة</label>
-                            <input type="date" name="check_out" id="checkOut" class="form-control" value="{{ prefill_check_out }}" required>
+                            <label class="form-label fw-bold">{{ tr("Departure", "تاريخ المغادرة") }}</label>
+                            <input type="date" min="{{ local_today }}" name="check_out" id="checkOut" class="form-control" value="{{ prefill_check_out }}" required>
                         </div>
                     </div>
 
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
-                            <label class="form-label fw-bold">عدد الغرف</label>
-                            <input type="number" name="rooms_needed" id="roomsNeeded" class="form-control" value="1" min="1" max="{{ room.available_now }}" required>
+                            <label class="form-label fw-bold">{{ tr("Rooms", "عدد الغرف") }}</label>
+                            <input type="number" name="rooms_needed" id="roomsNeeded" class="form-control" value="{{ quantity }}" min="1" max="{{ config.max_rooms_per_booking or 2 }}" required>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label fw-bold">إجمالي الضيوف</label>
+                            <label class="form-label fw-bold">{{ tr("Total guests", "إجمالي الضيوف") }}</label>
                             <input type="number" name="guests_count" class="form-control" value="{{ prefill_guests }}" min="1" required>
                         </div>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label fw-bold">الاسم الكامل</label>
-                        <input type="text" name="guest_name" class="form-control" required>
+                        <label class="form-label fw-bold">{{ tr("Full name", "الاسم الكامل") }}</label>
+                        <input type="text" name="guest_name" maxlength="120" value="{{ guest.name }}" class="form-control" required>
                     </div>
                     <div class="row g-3 mb-4">
                         <div class="col-md-6">
-                            <label class="form-label fw-bold">البريد الإلكتروني</label>
-                            <input type="email" name="guest_email" class="form-control">
+                            <label class="form-label fw-bold">{{ tr("Email", "البريد الإلكتروني") }}</label>
+                            <input type="email" name="guest_email" value="{{ guest.email or '' }}" class="form-control">
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label fw-bold">رقم الهاتف</label>
-                            <input type="text" name="guest_phone" class="form-control">
+                            <label class="form-label fw-bold">{{ tr("Phone", "رقم الهاتف") }}</label>
+                            <input type="text" name="guest_phone" value="{{ guest.phone }}" maxlength="32" required class="form-control">
                         </div>
                     </div>
 
                     <div class="bg-light p-3 rounded mb-4 text-center border">
-                        <h4 class="mb-0" id="priceDisplay">جاري الحساب...</h4>
+                        <h4 class="mb-0" id="priceDisplay">{{ tr("Calculating…", "جاري الحساب...") }}</h4>
                         <small class="text-muted" id="nightCount">...</small>
                     </div>
 
-                    <button type="submit" class="btn btn-success w-100 py-3 fw-bold shadow-sm">تأكيد الحجز</button>
+                    <p>{{ tr("Your reservation is held for","نحتفظ بحجزك لمدة") }} {{ config.booking_expiration_hours }} {{ tr("hours. Pay the property directly for final confirmation.","ساعة. ادفع للمنشأة مباشرة لاحجز مؤقتاً نهائياً.") }}</p>
+                    {% include 'payment_terms.html' %}
+                    <button type="submit" class="btn btn-success w-100 py-3 fw-bold shadow-sm">{{ tr("Hold reservation", "احجز مؤقتاً") }}</button>
                 </form>
             </div>
         </div>
         
         <div class="col-md-4 mt-4 mt-md-0">
             <div class="content-card p-3">
-                <h5 class="mb-3 text-center">جدول التوفر</h5>
+                <h5 class="mb-3 text-center">{{ tr("Availability", "جدول التوفر") }}</h5>
                 <div id="room-calendar-container">
                     <div id="roomCalendar"></div>
                 </div>
@@ -112,20 +114,22 @@
 </div>
 
 <script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/index.global.min.js'></script>
-<script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/locales/ar.global.min.js'></script>
+<script src='https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.8/locales/ar.global.min.js'></script>
 
 <script>
     document.addEventListener('DOMContentLoaded', function() {
+        if (window.FullCalendar) {
         var calendarEl = document.getElementById('roomCalendar');
         var calendar = new FullCalendar.Calendar(calendarEl, {
-            initialView: 'dayGridMonth',
-            locale: 'ar', // Set calendar to Arabic
-            direction: 'rtl',
+            initialDate:'{{ local_today }}',initialView: 'dayGridMonth',
+            locale: '{{ lang }}', // Set calendar to Arabic
+            direction: '{{ direction }}',
             height: 'auto',
             headerToolbar: { left: 'prev', center: 'title', right: 'next' },
-            events: '/{{ config.extension }}/api/calendar_events?room_id={{ room.id }}'
+            events: '{{ public_path }}/api/calendar_events?room_id={{ room.id }}'
         });
         calendar.render();
+        }
 
         const checkInEl = document.getElementById('checkIn');
         const checkOutEl = document.getElementById('checkOut');
@@ -135,29 +139,37 @@
         const roomId = document.getElementById('roomId').value;
         const extension = document.getElementById('extensionId').value;
 
+        let priceRequest=0;
         function updatePrice() {
+            const current=++priceRequest;
             const fd = new FormData();
-            fd.append('room_id', roomId);
+            fd.append('room_id', roomId); document.querySelectorAll('[name=services]:checked').forEach(el=>fd.append('services',el.value));
             fd.append('check_in', checkInEl.value);
             fd.append('check_out', checkOutEl.value);
             fd.append('rooms_needed', roomsEl.value);
 
-            fetch(`/${extension}/api/calculate_price`, { method: 'POST', body: fd })
+            fetch(`{{ public_path }}/api/calculate_price`, {
+                method: 'POST',
+                body: fd,
+                headers: { 'x-csrf-token': '{{ csrf_token(request) }}' }
+            })
                 .then(r => r.json())
                 .then(data => {
-                    if(data.error) {
-                        priceDisplay.innerText = "تواريخ غير صالحة";
+                    if(current!==priceRequest) return;
+                    if(data.error || data.total === undefined) {
+                        priceDisplay.innerText = data.error || "{{ tr('Check your dates','تحقق من التاريخ') }}";
                         priceDisplay.className = "text-danger fw-bold";
                         nightCount.innerText = "";
                     } else {
-                        priceDisplay.innerText = data.total.toFixed(2) + " $";
+                        const due=document.getElementById('minimumDue'); if(due)due.textContent=data.required;
+                priceDisplay.innerText = data.total + " {{ config.currency }}";
                         priceDisplay.className = "text-success fw-bold display-6";
-                        nightCount.innerText = `${data.nights} ليلة | ${roomsEl.value} غرفة`;
+                        nightCount.innerText = checkInEl.value===checkOutEl.value ? "{{ tr('Day rental','حجز نهاري') }} · 10:00–18:00" : `${data.nights} {{ tr("nights","ليلة") }} | ${roomsEl.value} {{ tr("rooms","غرفة") }}`;
                     }
-                });
+                }).catch(()=>{if(current===priceRequest)priceDisplay.innerText="{{ tr('Price unavailable. Retry shortly.','تعذر حساب السعر، أعد المحاولة.') }}"});
         }
 
-        checkInEl.addEventListener('change', updatePrice);
+        document.querySelectorAll('[name=services]').forEach(el=>el.addEventListener('change',updatePrice));checkInEl.addEventListener('change', updatePrice);
         checkOutEl.addEventListener('change', updatePrice);
         roomsEl.addEventListener('change', updatePrice);
         updatePrice(); 

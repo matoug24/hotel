@@ -1,0 +1,7 @@
+{% extends "base_public.html" %}{% block content %}
+<div class="container py-5" style="max-width:550px"><form class="content-card p-4" method="post" action="{{ public_path }}/manage">{{ csrf_input(request) }}
+<h2>{{ tr("My booking","حجزي") }}</h2>
+<label class="w-100 my-2">{{ tr("Reservation number","رقم الحجز") }}<input name="booking_code" class="form-control" dir="ltr" required></label>
+<label class="w-100 my-2">{{ tr("Phone used to book","الهاتف المستخدم للحجز") }}<input type="tel" name="guest_phone" class="form-control" required></label>
+{% include "verify.html" %}
+<button class="btn btn-success w-100 mt-3">{{ tr("View reservation","عرض الحجز") }}</button></form></div>{% endblock %}

@@ -1,0 +1,7 @@
+{% if language_switch %}
+<div class="no-print text-center py-1" style="background:#f4f6f7;font:600 14px/1.8 system-ui">
+{% set alternate = "en" if lang=="ar" else "ar" %}
+<a style="color:#135451" hreflang="{{ alternate }}" href="{% if request.method=='GET' %}?{{ request.url.include_query_params(lang=alternate).query }}{% elif receipt_path %}{{ receipt_path }}?lang={{ alternate }}{% elif config %}{{ public_path or '/' }}?lang={{ alternate }}{% else %}/?lang={{ alternate }}{% endif %}">{{ tr("العربية","English") }}</a>
+</div>
+
+{% endif %}

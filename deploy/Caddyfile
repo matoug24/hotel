@@ -1,0 +1,26 @@
+{
+    on_demand_tls {
+        ask http://127.0.0.1:8000/internal/tls
+    }
+}
+
+(booking) {
+    @private path /internal /internal/*
+    respond @private 404
+    encode zstd gzip
+    request_body {
+        max_size 32MB
+    }
+    reverse_proxy 127.0.0.1:8000
+}
+
+libyanbooking.com, www.libyanbooking.com {
+    import booking
+}
+
+https:// {
+    tls {
+        on_demand
+    }
+    import booking
+}

@@ -1,0 +1,41 @@
+{% extends "base_admin.html" %}{% block content %}
+<main class="container desk py-4">
+<a href="/owner">← {{ tr('Properties','المنشآت') }}</a>
+<h1 class="my-3">{{ tr('Subscriptions & support','الاشتراكات والدعم') }}</h1>
+<div class="fields">
+{% for title,value in [(tr('Live listings','المنشآت المنشورة'),active),(tr('Reservations','الحجوزات'),counts.values()|sum),(tr('Due within 7 days or overdue','منتهية أو تنتهي خلال أسبوع'),renew),(tr('Subscription payments · LYD','مدفوعات الاشتراك · د.ل'),total)] %}
+<article>{{ title }}<h3>{{ value }}</h3></article>{% endfor %}
+</div>
+<article><b>{{ tr('Service status','حالة الخدمة') }}</b> · APNs {{ tr('configured','مهيأ') if apns else tr('not configured','غير مهيأ') }} · {{ push }} {{ tr('push jobs','إشعارات قيد الانتظار') }} · {{ queue }} {{ tr('failed messages','رسائل فاشلة') }}
+<details><summary>{{ tr("Recent owner sessions","جلسات المالك الأخيرة") }}</summary>{% for l in sessions %}<p>{{ l.created }} · {{ l.device }} {{ '×' if l.revoked }}</p>{% endfor %}</details></article>
+<p>{{ tr("Renewal dates trigger reminders here. Suspend explicitly to close a listing. Staff can still sign in. Disconnect a custom domain before removing that feature.","يظهر تنبيه التجديد هنا. أوقف النشر صراحةً مع استمرار دخول الموظفين. افصل النطاق قبل تعطيل الميزة.") }}</p>
+{% for s in sites %}{% set b=s.billing %}
+<article id="site-{{ s.id }}">
+<div class="d-flex flex-wrap justify-content-between"><h4>{{ copy_for(s,'hotel_name') }}</h4><a href="/{{ s.extension }}/admin">{{ tr("Open dashboard · logged","دخول مسجل للوحة") }}</a></div>
+<p>{{ s.extension }} · {{ counts.get(s.id,0) }} {{ tr('bookings','حجوزات') }} · {{ storage(s) }} MB · {{ s.custom_domain or '—' }}
+{% if s.suspended %}<b class="text-danger">{{ tr('Suspended','موقوفة') }}</b>{% endif %}
+{% if b.until and b.until<today.isoformat() %}<b class="text-danger">{{ tr('Overdue','متأخر') }}</b>{% endif %}</p>
+<form method="post" action="/owner/plan">{{ csrf_input(request) }}<input type="hidden" name="config_id" value="{{ s.id }}">
+<div class="fields">
+<label>{{ tr("Plan","الباقة") }}<select name="plan" class="form-select">{% for k,en,ar in [('trial','14-day trial','تجربة 14 يوماً'),('starter','Starter','أساسية'),('professional','Professional','احترافية'),('premium','Premium','مميزة')] %}<option value="{{ k }}" {{ 'selected' if b.plan==k }}>{{ tr(en,ar) }}</option>{% endfor %}</select></label>
+<label>{{ tr('Cycle','الدورة') }}<select class="form-select" name="cycle"><option value="monthly">{{ tr("Monthly","شهري") }}</option><option value="annual" {{ 'selected' if b.cycle=='annual' }}>{{ tr("Annual","سنوي") }}</option></select></label>
+<label>{{ tr('Renew by','التجديد') }}<input class="form-control" type="date" name="until" value="{{ b.until }}"></label>
+<label>{{ tr('Fee · LYD','الرسم · د.ل') }}<input class="form-control" type="number" min="0" step="0.001" name="fee" value="{{ b.fee or 0 }}"></label>
+<label>{{ tr('Staff accounts','حسابات الموظفين') }}<input class="form-control" name="seats" type="number" min="1" value="{{ b.seats or 5 }}"></label>
+<label><input type="checkbox" name="white_label" {{ 'checked' if b.white_label }}> {{ tr('Allow hiding branding','إخفاء العلامة') }}</label>
+<label><input type="checkbox" name="allow_domain" {{ 'checked' if b.get('domain',true) }}> {{ tr('Custom domain','نطاق مخصص') }}</label>
+<label><input type="checkbox" name="suspended" {{ 'checked' if s.suspended }}> {{ tr('Suspend public listing','إيقاف الصفحة العامة') }}</label></div>
+<button class="btn btn-success">{{ tr('Save plan','حفظ الباقة') }}</button></form>
+<details class="mt-3"><summary>{{ tr('Record a subscription payment','تسجيل دفعة اشتراك') }}</summary>
+<form method="post" action="/owner/collect">{{ csrf_input(request) }}<input type="hidden" name="config_id" value="{{ s.id }}">
+<input class="form-control my-2" name="amount" type="number" min="0.001" step="0.001" placeholder="LYD" required>
+<input class="form-control mb-2" name="reference" placeholder="{{ tr('Unique receipt reference','مرجع الإيصال') }}" required>
+<button class="btn btn-success">{{ tr('Record received amount','تسجيل المقبوض') }}</button></form></details>
+</article>{% endfor %}
+<article id="tickets"><h4>{{ tr("Support tickets","طلبات الدعم") }}</h4>
+{% for t,s in tickets %}<b>{{ s.hotel_name }} · {{ t.created.date() }}</b><p>{{ t.text }}</p>
+{% if t.answer %}<p>{{ t.answer }}</p>{% else %}<form method="post" action="/owner/tickets/{{ t.id }}">{{ csrf_input(request) }}
+<textarea class="form-control my-2" name="answer" required maxlength="1500"></textarea><button class="btn btn-success">{{ tr('Reply','رد') }}</button></form>{% endif %}{% endfor %}</article>
+<article id="income"><h4>{{ tr('Subscription ledger','سجل الاشتراكات') }}</h4>
+{% for e in paid %}<p>#{{ e.site_id }} · {{ e.created.date() }} · {{ e.reference }} · {{ e.amount }} LYD</p>{% endfor %}</article>
+</main>{% endblock %}

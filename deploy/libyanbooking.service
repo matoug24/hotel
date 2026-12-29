@@ -1,0 +1,24 @@
+[Unit]
+Description=LibyanBooking web and booking alerts
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=libyanbooking
+Group=libyanbooking
+WorkingDirectory=/srv/libyanbooking
+EnvironmentFile=/etc/libyanbooking/app.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/libyanbooking/.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-access-log
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/srv/libyanbooking/static/uploads
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

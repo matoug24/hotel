@@ -1,12 +1,31 @@
 
 __pycache__/
-.env    
-myEnv/   
+.env
+myEnv/
 new_versions/
 static/uploads
-todo.md
 .jpg
 .png
 # .gif
 .avif
 todo.md
+.review-tools/
+.venv/
+.vscode/
+.ruff_cache/
+*.pem
+*.dump
+*.sql
+.env.*
+!.env.example
+*.log
+review/
+*.backup
+*.key
+*.p8
+*.p12
+*.mobileprovision
+*.xcodeproj/
+DerivedData/
+*.ipa
+*.xcarchive/

@@ -1,0 +1,19 @@
+{% extends "base_admin.html" %}{% block content %}
+<main class="container desk py-4" style="max-width:740px"><h1>{{ tr("Account security","أمان الحساب") }}</h1>
+<article>
+<form method="post" action="/{{ config.extension }}/admin/factor">{{ csrf_input(request) }}
+{% if not user.mfa %}
+<p>{{ tr("Scan with your authenticator app. Setup expires in 10 minutes.","امسح الرمز بتطبيق المصادقة. تنتهي صلاحية الإعداد بعد عشر دقائق.") }}</p>
+<img src="data:image/png;base64,{{ qr }}" width="210" alt="QR"><code dir="ltr">{{ seed }}</code>
+<input type="hidden" name="enrollment" value="{{ enrollment }}">{% endif %}
+<label>{{ tr('Current password','كلمة المرور الحالية') }}<input type="password" name="password" class="form-control" required></label>
+<label>{{ tr('Authenticator code','رمز المصادقة') }}<input name="code" class="form-control" autocomplete="one-time-code" inputmode="numeric" required></label>
+<p>{{ tr("This signs out all devices.","سيتم تسجيل خروج كل الأجهزة.") }}</p>
+<button class="btn btn-success">{{ tr("Disable two-step login","إيقاف التحقق بخطوتين") if user.mfa else tr("Enable two-step login","تفعيل التحقق بخطوتين") }}</button>
+</form></article>
+<h4>{{ tr("Mobile devices & recent browser logins","الأجهزة المحمولة وآخر جلسات المتصفح") }}</h4>
+{% for rows,kind in [(devices,"mobile"),(sessions,"web")] %}{% for row in rows %}
+<article>{{ row.device if kind=='web' else tr("Mobile · expires","الهاتف · تنتهي") }} · {{ row.created if kind=='web' else row.expires }}
+{% if not row.revoked %}<form method="post" action="/{{ config.extension }}/admin/revoke">{{ csrf_input(request) }}
+<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="sid" value="{{ row.id }}"><button class="btn btn-outline-danger">{{ tr('Revoke','إنهاء') }}</button></form>{% endif %}</article>{% endfor %}{% endfor %}
+</main>{% endblock %}

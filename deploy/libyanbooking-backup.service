@@ -1,0 +1,15 @@
+[Unit]
+Description=LibyanBooking daily PostgreSQL and uploaded media snapshot
+
+[Service]
+Type=oneshot
+User=libyanbooking
+Group=libyanbooking
+WorkingDirectory=/srv/libyanbooking
+EnvironmentFile=/etc/libyanbooking/app.env
+ExecStart=/srv/libyanbooking/.venv/bin/python backup.py /var/backups/libyanbooking
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/backups/libyanbooking
+NoNewPrivileges=true
+UMask=0077

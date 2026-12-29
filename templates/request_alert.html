@@ -1,0 +1,31 @@
+<div role="status" id="requestNotice" class="alert alert-info" hidden>
+<a href="/{{ config.extension }}/admin#requests" onclick="location.reload()">{{ tr("Reservations changed. Refresh the requests list.","تغيّرت الحجوزات. حدّث قائمة الطلبات.") }}</a>
+</div>
+<a id="reviewCount" hidden class="alert alert-warning" href="/{{ config.extension }}/admin/desk">{{ tr("Guest requests awaiting review","طلبات الضيوف بانتظار المراجعة") }} <b></b></a>
+<script>
+{
+    const pending={{ new_requests_count }};
+    const newest={{ (request_bookings|map(attribute='id')|max or 0) }};
+    const updateCounts=async()=>{
+        try {
+            const response=await fetch('/{{ config.extension }}/admin/api/requests');
+            if(response.redirected || !response.ok) return;
+            const data=await response.json();
+            if(data.disabled){
+                document.getElementById('requestNotice').hidden=true;
+                document.getElementById('reviewCount').style.display='none';
+                return;
+            }
+            const reviews=document.getElementById("reviewCount"); reviews.hidden=!data.reviews;reviews.style.display=data.reviews?"block":"none";reviews.querySelector("b").textContent=data.reviews;
+            if(data.requests_muted){
+                document.getElementById('requestNotice').hidden=true;
+                return;
+            }
+            if(data.count!==pending || (data.newest||0)!==newest){
+                document.getElementById('requestNotice').hidden=false;
+                document.querySelector('#tab-requests .badge').textContent=data.count;
+            }
+        } catch { /* Try again at the next interval. */ }
+    };updateCounts();setInterval(updateCounts,30000);
+}
+</script>

@@ -1,0 +1,9 @@
+<!doctype html><html lang="{{ lang }}" dir="{{ direction }}"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ tr("Please check your request","تحقق من الطلب") }}</title>
+<body style="background:#f7f6f2;color:#154441;font:1.1rem/1.6 system-ui">
+<main style="margin:12vh auto;padding:2rem;max-width:32rem;background:white;border-radius:1rem">
+<h1>{{ tr("Please check your request","تحقق من الطلب") }}</h1>
+<p role="alert">{{ message(detail) }}</p>
+<button style="font:inherit;padding:.5rem 1.25rem" onclick="history.back()">{{ tr("Go back","رجوع") }}</button>
+</main></body></html>

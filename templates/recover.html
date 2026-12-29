@@ -1,0 +1,14 @@
+{% extends "base_admin.html" %}{% block content %}<main class="container desk py-4" style="max-width:550px"><article>
+<h2>{{ tr("Account recovery","استعادة الحساب") }}</h2>
+{% if done %}
+{% if recovery %}<p>{{ tr('Store this single-use recovery code privately. It will not be shown again. Wait for the next authenticator code before signing in.','احفظ رمز الاسترداد الخاص للاستخدام مرة واحدة. لن يظهر مجدداً. انتظر رمز المصادقة التالي قبل تسجيل الدخول.') }}</p><p><code dir="ltr">{{ recovery }}</code></p>
+{% else %}{{ tr('Two-step login disabled.','تم إيقاف التحقق بخطوتين.') }}{% endif %}
+{% else %}
+<p>{{ tr("Enter the recovery code saved during authenticator setup. This resets your password and disables two-step login. Without a recovery code, contact the platform owner.","أدخل رمز الاسترداد المحفوظ أثناء إعداد المصادقة. ستتغير كلمة المرور ويتوقف التحقق بخطوتين. دون رمز الاسترداد تواصل مع مالك المنصة.") }}</p>
+<form method="post">{{ csrf_input(request) }}
+<label>{{ tr('Username','اسم المستخدم') }}<input class="form-control" name="username" required></label>
+<label>{{ tr('Recovery code','رمز الاسترداد') }}<input type="password" class="form-control" name="recovery" required></label>
+<label>{{ tr('New password','كلمة مرور جديدة') }}<input class="form-control" name="password" type="password" minlength="10" required></label>
+<button class="btn btn-success">{{ tr('Reset','إعادة التعيين') }}</button></form>{% endif %}
+<a class="d-block mt-3" href="/{{ extension }}/login">{{ tr("Sign in","دخول") }}</a>
+</article></main>{% endblock %}

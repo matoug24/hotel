@@ -1,0 +1,3 @@
+{% for r in rooms if r.is_active %}
+<option value="{{ r.session_type }}" {% if session_type==r.session_type %}selected{% endif %}>{{ copy_for(r,'name') }} · {{ r.timing.get('start') or ('09:00' if r.session_type=='Morning' else '16:00') }} – {{ r.timing.get('end') or ('14:00' if r.session_type=='Morning' else '00:00') }}</option>
+{% endfor %}

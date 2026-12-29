@@ -9,10 +9,10 @@
             <div class="hero-layout">
                 <img src="{{ img.image_url }}" class="hero-img">
                 <div class="hero-content">
-                    <h1 class="hero-title">{{ config.hotel_name }}</h1>
-                    <p class="hero-desc">{{ config.highlights }}</p>
+                    <h1 class="hero-title">{{ copy_for(config,'hotel_name') }}</h1>
+                    <p class="hero-desc">{{ copy_for(config,'highlights') }}</p>
                     <button type="button" class="btn btn-outline-light mt-3 px-4 fw-bold rounded-pill" data-bs-toggle="modal" data-bs-target="#allPhotosModal">
-                        <i class="bi bi-grid-3x3-gap me-2"></i> عرض جميع الصور
+                        <i class="bi bi-grid-3x3-gap me-2"></i> {{ tr("View all photos", "عرض جميع الصور") }}
                     </button>
                 </div>
             </div>
@@ -23,7 +23,7 @@
     <button class="carousel-control-next" type="button" data-bs-target="#heroCarousel" data-bs-slide="next"><span class="carousel-control-next-icon"></span></button>
 </div>
 {% else %}
-<div class="container section-padding text-center"><h1>{{ config.hotel_name }}</h1><p>مرحباً بكم!</p></div>
+<div class="container section-padding text-center"><h1>{{ copy_for(config,'hotel_name') }}</h1><p>{{ tr("Welcome!", "مرحباً بكم!") }}</p></div>
 {% endif %}
 
 {% if hero_images %}
@@ -31,8 +31,8 @@
   <div class="modal-dialog modal-xl modal-dialog-scrollable">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title fw-bold">معرض الصور</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="إغلاق"></button>
+        <h5 class="modal-title fw-bold">{{ tr("Photo gallery", "معرض الصور") }}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ tr("Close", "إغلاق") }}"></button>
       </div>
       <div class="modal-body bg-light">
         <div class="row g-3">
@@ -48,24 +48,27 @@
 </div>
 {% endif %}
 
+{% if error %}<div class="container alert alert-danger">{{ message(error) }}</div>{% endif %}
 <div class="search-section" id="search">
     <div class="container">
-        <form action="/{{ config.extension }}/search" method="post" class="search-card">
+        {% if config.options.day_use %}<p class="alert alert-info">{{ tr("For a 10:00–18:00 day visit choose the same date twice.","للحجز النهاري من 10 إلى 18 اختر نفس تاريخ الوصول والمغادرة.") }}</p>{% endif %}
+    {% if config.options.minimum|default(1)>1 %}<p>{{ tr("Minimum nights","الحد الأدنى لليالي") }} {{ config.options.minimum }}</p>{% endif %}
+    <form action="{{ public_path }}/search" method="get" class="search-card">
             <div class="row align-items-end g-3">
                 <div class="col-md-3">
-                    <label class="fw-bold mb-1">تاريخ الوصول</label>
-                    <input type="date" name="check_in" class="form-control" required>
+                    <label class="fw-bold mb-1">{{ tr("Arrival", "تاريخ الوصول") }}</label>
+                    <input type="date" min="{{ local_today }}" name="check_in" class="form-control" required>
                 </div>
                 <div class="col-md-3">
-                    <label class="fw-bold mb-1">تاريخ المغادرة</label>
-                    <input type="date" name="check_out" class="form-control" required>
+                    <label class="fw-bold mb-1">{{ tr("Departure", "تاريخ المغادرة") }}</label>
+                    <input type="date" min="{{ local_today }}" name="check_out" class="form-control" required>
                 </div>
                 <div class="col-md-3">
-                    <label class="fw-bold mb-1">الضيوف</label>
-                    <input type="number" name="guests" value="1" class="form-control">
+                    <label class="fw-bold mb-1">{{ tr("Guests", "الضيوف") }}</label>
+                    <input type="number" name="guests" min="1" value="1" class="form-control">
                 </div>
                 <div class="col-md-3">
-                    <button class="btn btn-warning w-100 btn-warning-custom shadow-sm">تحقق من التوفر</button>
+                    <button class="btn btn-warning w-100 btn-warning-custom shadow-sm">{{ tr("Check availability", "تحقق من التوفر") }}</button>
                 </div>
             </div>
         </form>
@@ -76,13 +79,13 @@
     <div class="container">
         <div class="content-card">
             <div class="card-body-custom">
-                <h3 class="section-title text-start mb-4">نظرة عامة على التوفر</h3>
+                <h3 class="section-title text-start mb-4">{{ tr("Availability overview", "نظرة عامة على التوفر") }}</h3>
                 <div id='calendar-container'>
                     <div id='calendar'></div>
                 </div>
                 <div class="mt-2 text-center small text-muted">
-                    <span class="badge" style="background-color: #28a745; opacity: 0.6;">&nbsp;&nbsp;</span> متاح
-                    <span class="badge ms-2" style="background-color: #dc3545; opacity: 0.6;">&nbsp;&nbsp;</span> محجوز بالكامل
+                    <span class="badge" style="background-color: #28a745; opacity: 0.6;">&nbsp;&nbsp;</span> {{ tr("Available", "متاح") }}
+                    <span class="badge ms-2" style="background-color: #dc3545; opacity: 0.6;">&nbsp;&nbsp;</span> {{ tr("Fully booked", "محجوز بالكامل") }}
                 </div>
             </div>
         </div>
@@ -91,7 +94,7 @@
 
 <div class="section-padding extra-top-padding" id="rooms">
     <div class="container">
-        <div class="text-center mb-5"><h2 class="section-title">أماكن الإقامة لدينا</h2></div>
+        <div class="text-center mb-5"><h2 class="section-title">{{ tr("Accommodation", "أماكن الإقامة لدينا") }}</h2></div>
         <div class="row">
             {% for room in rooms %}
             <div class="col-md-4 card-spacer">
@@ -106,7 +109,7 @@
                                 {% endfor %}
                             {% else %}
                                 <div class="carousel-item active h-100">
-                                    <img src="https://via.placeholder.com/400x250?text=No+Image" class="room-img rounded-img-custom">
+                                    <img src="/static/venue.svg" class="room-img rounded-img-custom">
                                 </div>
                             {% endif %}
                         </div>
@@ -115,22 +118,22 @@
                         <button class="carousel-control-next" type="button" data-bs-target="#cRoom{{ room.id }}" data-bs-slide="next"><span class="carousel-control-next-icon"></span></button>
                         {% endif %}
                     </div>
-                    
+
                     <div class="card-body-custom d-flex flex-column">
                         <div class="d-flex justify-content-between align-items-center mb-2">
-                            <h5 class="mb-0 fw-bold">{{ room.name }}</h5>
+                            <h5 class="mb-0 fw-bold">{{ copy_for(room,'name') }}</h5>
                             <span class="badge bg-secondary"><i class="bi bi-people"></i> {{ room.capacity }}</span>
                         </div>
-                        <p class="text-muted small flex-grow-1">{{ room.description|truncate(100) }}</p>
-                        <div class="price-tag mt-2">${{ room.price_per_night }} <small style="font-size: 0.6em; color: #777; font-weight: normal;">/ليلة</small></div>
+                        <p class="text-muted small flex-grow-1">{{ (copy_for(room,'description') or "")|truncate(100) }}</p>
+                        <div class="price-tag mt-2">{{ config.currency }} {{ room.price_per_night }} <small style="font-size: 0.6em; color: #777; font-weight: normal;">{{ tr("/ night", "/ليلة") }}</small></div>
                     </div>
                     <div class="card-footer-custom">
-                        <a href="/{{ config.extension }}/book/{{ room.id }}" class="btn-primary-custom">عرض التفاصيل والحجز</a>
+                        <a href="{{ public_path }}/book/{{ room.id }}" class="btn-primary-custom">{{ tr("View details and reserve", "عرض التفاصيل والحجز") }}</a>
                     </div>
                 </div>
             </div>
             {% else %}
-            <div class="col-12 text-center text-muted">لا توجد غرف متاحة حتى الآن.</div>
+            <div class="col-12 text-center text-muted">{{ tr("No rooms available yet.", "لا توجد غرف متاحة حتى الآن.") }}</div>
             {% endfor %}
         </div>
     </div>
@@ -140,21 +143,21 @@
     <div class="container">
         <div class="row">
             <div class="col-md-8">
-                <h3 class="section-title text-start">معلومات عنا</h3>
-                <p class="lead" style="white-space: pre-line;">{{ config.about_description }}</p>
-                
-                {% if config.rules %}
+                <h3 class="section-title text-start">{{ tr("About us", "معلومات عنا") }}</h3>
+                <p class="lead" style="white-space: pre-line;">{{ copy_for(config,'about_description') }}</p>
+
+                {% if copy_for(config,'rules') %}
                 <hr class="my-4">
-                <h4 class="mb-3">قواعد المكان</h4>
+                <h4 class="mb-3">{{ tr("House rules", "قواعد المكان") }}</h4>
                 <div class="p-3 bg-white border rounded">
-                    <p class="mb-0" style="white-space: pre-line;">{{ config.rules }}</p>
+                    <p class="mb-0" style="white-space: pre-line;">{{ copy_for(config,'rules') }}</p>
                 </div>
                 {% endif %}
 
                 <hr class="my-4">
-                <h4>وسائل الراحة</h4>
+                <h4>{{ tr("Amenities", "وسائل الراحة") }}</h4>
                 <div class="row mt-3">
-                    {% for am in config.amenities_list.split('\n') %}
+                    {% for am in (copy_for(config,'amenities_list') or '').split('\n') %}
                     {% if am.strip() %}
                     <div class="col-md-6 mb-2 d-flex align-items-center">
                         <i class="bi bi-check-circle-fill icon-success me-2"></i> {{ am }}
@@ -166,9 +169,9 @@
             <div class="col-md-4">
                 <div class="content-card">
                     <div class="card-body-custom">
-                        <h5>تواصل معنا</h5>
+                        <h5>{{ tr("Contact us", "تواصل معنا") }}</h5>
                         <ul class="list-unstyled mt-3">
-                            <li class="mb-2"><i class="bi bi-geo-alt-fill text-highlight"></i> {{ config.address }}</li>
+                            <li class="mb-2"><i class="bi bi-geo-alt-fill text-highlight"></i> {{ copy_for(config,'address') }}</li>
                             <li class="mb-2"><i class="bi bi-envelope-fill text-highlight"></i> {{ config.contact_email }}</li>
                             <li class="mb-2"><i class="bi bi-telephone-fill text-highlight"></i> {{ config.contact_phone }}</li>
                         </ul>
@@ -187,14 +190,15 @@
 </div>
 
 <script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/index.global.min.js'></script>
-<script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/locales/ar.global.min.js'></script>
+<script src='https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.8/locales/ar.global.min.js'></script>
 <script>
     document.addEventListener('DOMContentLoaded', function() {
+        if (window.FullCalendar) {
         var calendarEl = document.getElementById('calendar');
         var calendar = new FullCalendar.Calendar(calendarEl, {
-            initialView: 'multiMonthYear', 
-            locale: 'ar',
-            direction: 'rtl',
+            initialDate:'{{ local_today }}',initialView: 'multiMonthYear',
+            locale: '{{ lang }}',
+            direction: '{{ direction }}',
             views: {
                 multiMonthYear: {
                     type: 'multiMonthYear',
@@ -204,9 +208,10 @@
             },
             height: 'auto',
             headerToolbar: { left: 'prev', center: 'title', right: 'next' },
-            events: '/{{ config.extension }}/api/calendar_events'
+            events: '{{ public_path }}/api/calendar_events'
         });
         calendar.render();
+        }
     });
 </script>
 {% endblock %}

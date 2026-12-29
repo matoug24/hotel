@@ -1,0 +1,54 @@
+{% extends "base_admin.html" %}
+{% block content %}
+<main class="container desk py-4">
+<a href="/owner">← {{ tr("Owner console","لوحة مالك المنصة") }}</a>
+<h1 class="mt-3">{{ tr("Booking notifications","إشعارات الحجز") }}</h1>
+<p>{{ tr("Platform restrictions apply to every listing. Each listing can use only the channels you allow. SMS verification stays separate.","تسري قيود المنصة على جميع المنشآت. تستخدم كل منشأة القنوات المسموح بها فقط. التحقق بالرسائل النصية مستقل.") }}</p>
+<form method="get" action="/owner/notifications" class="d-flex gap-2 align-items-end mb-3">
+<label class="flex-grow-1">{{ tr("Manage settings for","إدارة إعدادات") }}
+<select class="form-select" name="listing">
+<option value="0">{{ tr("Entire platform","المنصة بالكامل") }}</option>
+{% for s in sites %}<option value="{{ s.id }}" {{ 'selected' if selected and selected.id==s.id }}>{{ s.hotel_name }} · /{{ s.extension }}</option>{% endfor %}
+</select></label>
+<button class="btn btn-outline-primary">{{ tr("Open","فتح") }}</button></form>
+{% if request.query_params.get("saved") %}<div class="alert alert-success" role="status">{{ tr("Notification settings saved.","تم حفظ إعدادات الإشعارات.") }}</div>{% endif %}
+<form method="post" action="/owner/notifications">
+{{ csrf_input(request) }}
+<input type="hidden" name="listing" value="{{ selected.id if selected else 0 }}">
+<article>
+<h2 class="h4">{{ selected.hotel_name ~ " · /" ~ selected.extension if selected else tr("Entire platform","المنصة بالكامل") }}</h2>
+<div class="table-responsive"><table class="table align-middle">
+<thead><tr><th>{{ tr("Allow","السماح") }}</th><th>{{ tr("Availability","الإتاحة") }}</th><th>{{ tr("Accepted this month","قبلها المزود هذا الشهر") }}</th></tr></thead>
+<tbody>
+{% for key,title in channels.items() %}
+<tr><td><label class="form-check form-switch"><input class="form-check-input" type="checkbox" name="enabled" value="{{ key }}" {{ 'checked' if key not in settings.get("off",[]) }}> {{ tr(*title) }}</label></td>
+<td>{% if selected and key in blocked %}<span class="badge bg-secondary">{{ tr("Blocked globally","محظور على المنصة") }}</span>
+{% elif not ready[key] %}{{ tr("Provider unavailable","المزود غير متاح") }}
+{% else %}{{ tr("Ready","جاهز") }}{% endif %}</td>
+<td>{{ counts.get(key,0) if key in ['whatsapp','email','sms'] else '—' }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+<label>{{ tr("Daily WhatsApp limit for this listing","الحد اليومي لواتساب لهذه المنشأة") if selected else tr("Monthly WhatsApp limit across all listings","الحد الشهري لواتساب لجميع المنشآت") }}
+<input class="form-control" name="limit" type="number" required min="0" max="100000000" value="{{ settings.get('limit',0) }}"></label>
+<p class="text-muted">{{ tr("One shared sender. Zero means unlimited. Messages above the limit are skipped. Limits reset at midnight in Tripoli.","رقم إرسال واحد. الصفر يعني بلا حد. تُتخطى الرسائل الزائدة. يبدأ الحساب عند منتصف الليل بتوقيت طرابلس.") }}</p>
+{% if not selected %}
+<details><summary>{{ tr("Mute specific events by channel","كتم أحداث محددة حسب القناة") }}</summary>
+<p>{{ tr("Check a box to suppress that notification across all listings.","حدد المربع لكتم الإشعار في كل المنشآت.") }}</p>
+<div class="table-responsive"><table class="table">
+<thead><tr><th>{{ tr("Event","الحدث") }}</th>{% for title in channels.values() %}<th>{{ tr(*title) }}</th>{% endfor %}</tr></thead>
+<tbody>{% for kind,label in labels.items() %}
+<tr><th>{{ tr(*label) }}</th>
+{% for key,title in channels.items() %}{% set value=key ~ '.' ~ kind %}
+<td><input type="checkbox" class="form-check-input" name="muted" value="{{ value }}" aria-label="{{ tr(*title) }} · {{ tr(*label) }}" {{ 'checked' if value in settings.get('muted',[]) }}></td>
+{% endfor %}</tr>{% endfor %}</tbody></table></div></details>
+{% endif %}
+<button class="btn btn-primary mt-3">{{ tr("Save permissions","حفظ الصلاحيات") }}</button>
+</article></form>
+<article><h2 class="h5">{{ tr("Recent messages","أحدث الرسائل") }}</h2>
+<div class="table-responsive"><table class="table table-sm">
+<thead><tr><th>{{ tr("Date","التاريخ") }}</th><th>{{ tr("Listing","المنشأة") }}</th><th>{{ tr("Event","الحدث") }}</th><th>{{ tr("Channel","القناة") }}</th><th>{{ tr("Recipient","المستلم") }}</th><th>{{ tr("Status","الحالة") }}</th></tr></thead>
+<tbody>{% for row,n in recent %}<tr><td>{{ n.created.strftime('%Y-%m-%d %H:%M %Z') }}</td><td>#{{ n.site_config_id }}</td><td>{{ tr(*labels[n.kind]) }}</td><td>{{ tr(*channels[row.channel]) }}</td><td>{{ tr("Admin","الإدارة") if row.recipient=='admin' else tr("Guest","الضيف") }}</td><td>{{ row.state }}</td></tr>
+{% else %}<tr><td colspan="6">{{ tr("No messages yet","لا توجد رسائل بعد") }}</td></tr>{% endfor %}</tbody></table></div>
+<details><summary>{{ tr("Settings history","سجل الإعدادات") }}</summary>{% for entry in audit %}<p>{{ entry.timestamp }} · {{ entry.details }}</p>{% endfor %}</details>
+</article></main>
+{% endblock %}

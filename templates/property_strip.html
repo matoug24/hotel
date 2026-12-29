@@ -1,0 +1,15 @@
+{% set opts=config.options or {} %}
+<style>
+:root{--accent:{{ opts.get('color','#10685f') }}}
+body{font-family:{{ {'classic':'Georgia, serif','modern':'system-ui, sans-serif','clean':'Arial, sans-serif'}.get(opts.get('font'),'system-ui, sans-serif') }}!important}
+.btn-primary-custom,.hotel-footer,.search-card button[type=submit]{background:var(--accent)!important;color:white!important;border-color:var(--accent)!important}
+.guest-tools{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.5rem 1.3rem;background:#f4f7f6;padding:.8rem}.guest-tools a{color:var(--accent);font-weight:600;text-decoration:none}
+.guest-banner{text-align:center;background:var(--accent);padding:.75rem;color:white}
+@media(max-width:640px){.content-card.p-5,.search-card{padding:1.1rem!important}.hero-title{font-size:2rem!important}.section-padding{padding-block:1.6rem!important}.guest-tools{font-size:.91rem}}
+</style>
+{% if preview %}<div class="guest-banner">{{ tr("Design preview · changes have not been published","معاينة التصميم · لم يتم النشر") }}</div>{% endif %}
+{% if opts.get('banner_'+lang) %}<div class="guest-banner">{{ opts.get('banner_'+lang) }}</div>{% endif %}
+<div class="guest-tools"><a href="{{ public_path }}/manage">{{ tr("My booking","حجزي") }}</a>
+{% if opts.wa %}<a href="https://wa.me/{{ opts.wa }}" rel="noopener" target="_blank">WhatsApp</a>{% endif %}
+{% if config.map_url and config.map_url.startswith('https://') %}<a href="{{ config.map_url }}" rel="noopener" target="_blank">{{ tr("Directions","الاتجاهات") }}</a>{% endif %}
+{% if opts.faq or opts.cancellation or opts.extras or opts.faq_en or opts.cancellation_en or opts.extras_en %}<a href="#policies">{{ tr("Services & policies","الخدمات والسياسات") }}</a>{% endif %}</div>

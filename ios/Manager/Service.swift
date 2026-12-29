@@ -1,0 +1,217 @@
+import Foundation
+import Security
+import SwiftUI
+import UserNotifications
+
+struct Reservation: Codable, Identifiable {
+    let id, version, guests: Int
+    let room, unit, code, total, remaining, currency: String
+    let deadline: Double?
+    let slots: [String:String]
+    let required: String
+    let requests: String?
+    let options: [String]
+    var name, phone, email, notes, start, end, slot, status, paid: String
+}
+
+struct ActivityItem: Decodable, Identifiable {
+    let id, booking: Int
+    let timestamp: Double
+    let title: String
+    let unread: Bool
+}
+
+struct Snapshot: Decodable {
+    let name, slug, balance: String
+    let hall: Bool
+    let site, pending, arrivals, departures: Int
+    let more, enabled: Bool
+    let bookings: [Reservation]
+    let notices: [ActivityItem]
+}
+
+private enum Keychain {
+    static var key: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: Bundle.main.bundleIdentifier ?? "LibyanBooking",
+         kSecAttrAccount as String: "admin-session"]
+    }
+
+    static func read() -> String? {
+        var lookup = key
+        lookup[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess,
+              let bytes = result as? Data else { return nil }
+        return String(data: bytes, encoding: .utf8)
+    }
+
+    static func replace(_ token: String?) throws {
+        let status = SecItemDelete(key as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw DeskError.storage }
+        guard let token else { return }
+        var entry = key
+        entry[kSecValueData as String] = Data(token.utf8)
+        entry[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(entry as CFDictionary, nil) == errSecSuccess else { throw DeskError.storage }
+    }
+}
+
+enum DeskError: Error {
+    case storage, rejected(String), expired
+}
+
+final class LockedOrigin: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+@MainActor
+final class Desk: ObservableObject {
+    static let origin = "https://libyanbooking.com"
+    private let session = URLSession(configuration: .ephemeral, delegate: LockedOrigin(), delegateQueue: nil)
+    @Published private(set) var token = Keychain.read()
+    @Published var data: Snapshot?
+    @Published var selected: Reservation?
+    @Published var problem: String?
+    @Published var locale = UserDefaults.standard.string(forKey: "locale") ?? "ar" {
+        didSet { UserDefaults.standard.set(locale, forKey: "locale") }
+    }
+    @Published var filter = "requests"
+    @Published var query = ""
+    @Published var permission = false
+    @Published var offset = 0
+    private var generation = 0
+
+    func t(_ en: String, _ ar: String) -> String { locale == "ar" ? ar : en }
+
+    func label(_ key: String) -> String {
+        switch key {
+        case "pending": return t("On hold", "مؤقت")
+        case "confirmed": return t("Confirmed", "مؤكد")
+        case "checked_in": return t("Checked in", "تم الوصول")
+        case "checked_out": return t("Checked out", "تمت المغادرة")
+        case "cancelled": return t("Cancelled", "ملغى")
+        case "Morning": return t("Morning", "صباحاً")
+        case "Evening": return t("Evening", "مساءً")
+        default: return key
+        }
+    }
+
+    func explain(_ error: Error) -> String {
+        switch error {
+        case DeskError.rejected(let detail): return detail
+        case DeskError.storage: return t("Unlock the phone and try again.", "افتح قفل الهاتف وحاول مرة أخرى.")
+        case DeskError.expired: return t("Sign in again.", "سجل الدخول من جديد.")
+        default: return t("Could not reach the service. Check your connection and retry.",
+                          "تعذر الاتصال بالخدمة. تحقق من الشبكة وحاول مرة أخرى.")
+        }
+    }
+
+    private func call<T: Decodable>(_ path: String, json: Data? = nil, params: [String: String] = [:]) async throws -> T {
+        var url = URLComponents(string: Self.origin + "/mobile/v1/" + path)!
+        url.queryItems = params.merging(["lang": locale]) { _, new in new }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        var request = URLRequest(url: url.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpShouldHandleCookies = false
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let original = token
+        if let original { request.setValue("Bearer " + original, forHTTPHeaderField: "Authorization") }
+        if let json {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = json
+        }
+        let (bytes, response) = try await session.data(for: request)
+        guard original == token else { throw CancellationError() }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 && original != nil {
+            try clear()
+            throw DeskError.expired
+        }
+        guard (200...299).contains(code) else {
+            let message = (try? JSONDecoder().decode([String: String].self, from: bytes))?["detail"]
+            throw DeskError.rejected(message ?? t("Request failed. Try again.", "تعذر تنفيذ الطلب. حاول مجدداً."))
+        }
+        return try JSONDecoder().decode(T.self, from: bytes)
+    }
+
+    func login(_ slug: String, _ user: String, _ password: String, _ code: String) async {
+        do {
+            let body = try JSONEncoder().encode(["slug": slug, "username": user, "password": password, "code": code, "locale": locale])
+            let result: [String: String] = try await call("login", json: body)
+            guard let value = result["token"] else { throw DeskError.storage }
+            try Keychain.replace(value)
+            token = value
+        } catch { problem = explain(error) }
+    }
+
+    private func clear() throws {
+        try Keychain.replace(nil)
+        generation += 1
+        selected = nil
+        token = nil
+        data = nil
+        filter = "requests"
+        query = ""
+        offset = 0
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
+    func logout() async {
+        do {
+            let _: [String: Bool] = try await call("logout", json: Data("{}".utf8))
+            try clear()
+        } catch {
+            try? clear()
+            problem = t("Signed out locally. Server revocation was not verified. Disable notifications in Settings if needed.",
+                        "تم الخروج محلياً. لم نتأكد من إلغاء الجلسة على الخادم. أوقف الإشعارات من الإعدادات عند الحاجة.")
+        }
+    }
+
+    func refresh(quiet: Bool = false) async {
+        guard token != nil else { return }
+        generation += 1
+        let index = generation
+        do {
+            let result: Snapshot = try await call("dashboard", params: ["view": filter, "q": query, "offset": String(offset)])
+            if index == generation { data = result }
+        } catch {
+            if !quiet && !Task.isCancelled { problem = explain(error) }
+        }
+    }
+
+    func open(_ id: Int) async {
+        do {
+            let booking: Reservation = try await call("bookings/\(id)")
+            selected = booking
+        } catch { problem = explain(error) }
+    }
+
+    func save(_ item: Reservation) async throws {
+        let _: [String: Bool] = try await call("bookings/\(item.id)", json: JSONEncoder().encode(item))
+        selected = nil
+        await refresh()
+    }
+
+    func read() async {
+        guard let id = data?.notices.first?.id else { return }
+        do {
+            let _: [String: Bool] = try await call("read/\(id)", json: Data("{}".utf8))
+            await refresh()
+        } catch { problem = explain(error) }
+    }
+
+    func register(_ device: String?) async {
+        guard token != nil else { return }
+        do {
+            var fields = ["locale": locale]
+            fields["token"] = device
+            let _: [String: Bool] = try await call("device", json: JSONEncoder().encode(fields))
+            await refresh()
+        } catch { problem = explain(error) }
+    }
+}

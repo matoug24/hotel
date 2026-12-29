@@ -1,0 +1,20 @@
+name: iPhone simulator build
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/iphone.yml']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/iphone.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild -project LibyanBooking.xcodeproj -scheme LibyanBooking -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build

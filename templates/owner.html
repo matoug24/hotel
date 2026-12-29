@@ -1,63 +1,70 @@
 <!DOCTYPE html>
-<html>
-<head>
-    <title>Site Owner Dashboard</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<html lang="{{ lang }}" dir="{{ direction }}">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ tr("Site Owner Dashboard", "إدارة المنصة") }}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap{{ ".rtl" if lang=="ar" else "" }}.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
-</head>
-<body class="bg-light p-5">
-    <div class="container">
-        <div class="d-flex justify-content-between align-items-center mb-4">
-            <h1>Site Owner Console</h1>
-            <a href="/logout" class="btn btn-outline-danger"><i class="bi bi-box-arrow-right"></i> Logout</a>
+<link href="/static/css/pilot.css" rel="stylesheet"></head>
+<body class="bg-light p-3">
+    <div class="container">{% include "language.html" %}
+        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-4">
+            <h1>{{ tr("Site Owner Console", "لوحة مالك المنصة") }}</h1>
+            <a href="/owner/notifications" class="btn btn-primary"><i class="bi bi-bell"></i> {{ tr("Notifications","الإشعارات") }}</a>
+            <a href="/owner/business" class="btn btn-success">{{ tr("Subscriptions & support","الاشتراكات والدعم") }}</a>
+            <a href="/logout" class="btn btn-outline-danger"><i class="bi bi-box-arrow-right"></i> {{ tr("Logout", "خروج") }}</a>
         </div>
         
-        {% if msg %}<div class="alert alert-success">{{ msg }}</div>{% endif %}
-        {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+        {% if msg %}<div class="alert alert-success">{{ message(msg) }}</div>{% endif %}
+        {% if error %}<div class="alert alert-danger">{{ message(error) }}</div>{% endif %}
         
         <div class="card p-4 mb-5 shadow-sm">
-            <h4><i class="bi bi-plus-circle"></i> Create New Site</h4>
-            <form action="/owner/create_site" method="post" class="mt-3">
+            <h4><i class="bi bi-plus-circle"></i> {{ tr("Create New Site", "إنشاء موقع جديد") }}</h4>
+            <form action="/owner/create_site" method="post" class="mt-3">{{ csrf_input(request)|safe }}
                 <div class="row">
                     <div class="col-md-2 mb-3">
-                        <label class="form-label">Type</label>
+                        <label class="form-label">{{ tr("Type", "النوع") }}</label>
                         <select name="site_type" class="form-select">
-                            <option value="hotel">Hotel</option>
-                            <option value="hall">Event Hall</option>
+                            <option value="hotel">{{ tr("Hotel", "فندق") }}</option><option value="resort">{{ tr("Resort", "منتجع") }}</option>
+                            <option value="hall">{{ tr("Event Hall", "قاعة أفراح") }}</option>
                         </select>
                     </div>
                     <div class="col-md-3 mb-3">
-                        <label class="form-label">Extension (URL Slug)</label>
+                        <label class="form-label">{{ tr("Extension (URL Slug)", "اسم الرابط") }}</label>
                         <input type="text" name="extension" class="form-control" placeholder="e.g. hotel1" required>
                     </div>
                     <div class="col-md-3 mb-3">
-                        <label class="form-label">Site Name</label>
-                        <input type="text" name="name" class="form-control" placeholder="Grand Hotel" required>
+                        <label class="form-label">{{ tr("Site Name", "اسم المنشأة") }}</label>
+                        <input type="text" name="name" class="form-control" placeholder="{{ tr("Grand Hotel", "فندق المدينة") }}" required>
                     </div>
                     <div class="col-md-2 mb-3">
-                        <label class="form-label">Admin Pass</label>
-                        <input type="text" name="admin_pass" class="form-control" required>
+                        <label class="form-label">{{ tr("Admin Pass", "كلمة مرور المدير") }}</label>
+                        <input type="password" minlength="10" name="admin_pass" class="form-control" required>
                     </div>
                     <div class="col-md-2 mb-3">
-                        <label class="form-label">Staff Pass</label>
-                        <input type="text" name="user_pass" class="form-control" required>
+                        <label class="form-label">{{ tr("Staff Pass", "كلمة مرور الموظف") }}</label>
+                        <input type="password" minlength="10" name="user_pass" class="form-control" required>
                     </div>
                 </div>
-                <button class="btn btn-primary">Create Site</button>
+                <label>{{ tr("Currency", "العملة") }}</label><select name="currency" class="form-select mb-3"><option>LYD</option><option>USD</option></select>
+                <button class="btn btn-primary">{{ tr("Create Site", "إنشاء الموقع") }}</button>
             </form>
         </div>
         
-        <h4><i class="bi bi-building"></i> Active Sites ({{ configs|length }})</h4>
+        <h4>{{ tr("Property enquiries", "طلبات الانضمام") }}</h4>
+        {% for lead in inquiries %}<form method="post" action="/owner/inquiries/{{ lead.id }}" class="mb-2">{{ csrf_input(request) }}
+        <strong>{{ lead.property_name }}</strong> · <bdi>{{ lead.phone }}</bdi> · {{ lead.created_at.date() }}
+        {% if not lead.handled %}<button class="btn btn-sm btn-outline-primary">{{ tr("Mark contacted", "تم التواصل") }}</button>{% else %}{{ tr("Contacted", "تم التواصل") }}{% endif %}</form>{% endfor %}
+        <h4><i class="bi bi-building"></i> {{ tr("Properties (", "المنشآت (") }}{{ configs|length }})</h4>
         <div class="card shadow-sm">
-            <div class="card-body p-0">
+            <div class="card-body p-0 table-responsive">
                 <table class="table table-hover mb-0 align-middle">
                     <thead class="table-light">
                         <tr>
-                            <th>ID</th>
-                            <th>Type</th> <th>Name</th>
-                            <th>Public Link</th>
-                            <th>Admin Link</th>
-                            <th style="min-width: 300px;">Actions</th>
+                            <th>{{ tr("ID", "الرقم") }}</th>
+                            <th>{{ tr("Type", "النوع") }}</th> <th>{{ tr("Name", "الاسم") }}</th>
+                            <th>{{ tr("Public Link", "الرابط العام") }}</th>
+                            <th>{{ tr("Admin Link", "رابط الإدارة") }}</th>
+                            <th style="min-width: 300px;">{{ tr("Actions", "الإجراءات") }}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -65,50 +72,48 @@
                         <tr>
                             <td>#{{ c.id }}</td>
                             <td>
-                                {% if c.site_type == 'hall' %}
-                                    <span class="badge bg-info text-dark">Hall</span>
-                                {% else %}
-                                    <span class="badge bg-primary">Hotel</span>
-                                {% endif %}
+                                {{ property_label(c.site_type) }}
                             </td>
-                            <td><strong>{{ c.hotel_name }}</strong></td>
-                            <td><a href="/{{ c.extension }}" target="_blank">/{{ c.extension }}</a></td>
-                            <td><a href="/{{ c.extension }}/admin" target="_blank" class="btn btn-sm btn-outline-secondary">Admin Login</a></td>
+                            <td><strong>{{ c.hotel_name }}</strong><br>{{ c.extension }}_ad · {{ c.extension }}_user<br>{{ tr("Online","منشور") if c.is_active and not c.suspended else tr("Offline","غير منشور") }}</td>
+                            <td>{% include "domain.html" %}</td>
+                            <td><a href="/{{ c.extension }}/admin" target="_blank" class="btn btn-sm btn-outline-secondary">{{ tr("Admin Login", "دخول الإدارة") }}</a></td>
                             <td>
-                                <form action="/owner/reset_password" method="post" class="d-inline">
+                                <form action="/owner/reset_password" method="post" class="d-inline">{{ csrf_input(request)|safe }}
                                     <input type="hidden" name="config_id" value="{{ c.id }}">
                                     <input type="hidden" name="role" value="admin">
-                                    <button class="btn btn-sm btn-warning" onclick="return confirm('Reset Admin pass to ResetToday?')">Reset Admin</button>
+                                    <input type="password" name="new_password" class="form-control form-control-sm d-inline-block w-auto" placeholder="{{ tr("New admin pass", "كلمة مرور جديدة للمدير") }}" minlength="10" required>
+                                    <button class="btn btn-sm btn-warning" onclick="return confirm('{{ tr("Reset admin password?","هل أنت متأكد؟") }}')">{{ tr("Reset Admin", "تعيين للمدير") }}</button>
                                 </form>
-                                <form action="/owner/reset_password" method="post" class="d-inline">
+                                <form action="/owner/reset_password" method="post" class="d-inline">{{ csrf_input(request)|safe }}
                                     <input type="hidden" name="config_id" value="{{ c.id }}">
                                     <input type="hidden" name="role" value="staff">
-                                    <button class="btn btn-sm btn-info" onclick="return confirm('Reset Staff pass to ResetToday?')">Reset Staff</button>
+                                    <input type="password" name="new_password" class="form-control form-control-sm d-inline-block w-auto" placeholder="{{ tr("New staff pass", "كلمة مرور جديدة للموظف") }}" minlength="10" required>
+                                    <button class="btn btn-sm btn-info" onclick="return confirm('{{ tr("Reset staff password?","هل أنت متأكد؟") }}')">{{ tr("Reset Staff", "تعيين للموظف") }}</button>
                                 </form>
                                 
                                 <button type="button" class="btn btn-sm btn-danger ms-2" data-bs-toggle="modal" data-bs-target="#deleteModal{{ c.id }}">
-                                    <i class="bi bi-trash"></i> Delete
+                                    <i class="bi bi-trash"></i> {{ tr("Unpublish", "إيقاف النشر") }}
                                 </button>
 
                                 <div class="modal fade" id="deleteModal{{ c.id }}" tabindex="-1" aria-hidden="true">
                                     <div class="modal-dialog">
                                         <div class="modal-content">
                                             <div class="modal-header">
-                                                <h5 class="modal-title text-danger">Delete {{ c.hotel_name }}?</h5>
-                                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                                                <h5 class="modal-title text-danger">{{ tr("Unpublish", "إيقاف النشر") }} {{ c.hotel_name }}?</h5>
+                                                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{{ tr("Close", "إغلاق") }}"></button>
                                             </div>
-                                            <form action="/owner/delete_hotel" method="post">
+                                            <form action="/owner/unpublish" method="post">{{ csrf_input(request)|safe }}
                                                 <div class="modal-body">
-                                                    <p>This will permanently delete the site, all bookings, and all history. This cannot be undone.</p>
+                                                    <p>{{ tr("This pauses public reservations and keeps the booking history.", "سيتم إيقاف الحجوزات العامة مع الاحتفاظ بالسجل.") }}</p>
                                                     <input type="hidden" name="config_id" value="{{ c.id }}">
                                                     <div class="mb-3">
-                                                        <label class="form-label fw-bold">Enter Owner Password to Confirm:</label>
-                                                        <input type="password" name="confirm_pass" class="form-control" required placeholder="Owner Password">
+                                                        <label class="form-label fw-bold">{{ tr("Enter Owner Password to Confirm:", "أدخل كلمة مرور المالك للتأكيد") }}</label>
+                                                        <input type="password" name="confirm_pass" class="form-control" required placeholder="{{ tr("Owner Password", "كلمة مرور المالك") }}">
                                                     </div>
                                                 </div>
                                                 <div class="modal-footer">
-                                                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                                                    <button type="submit" class="btn btn-danger">Confirm Delete</button>
+                                                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ tr("Cancel", "إلغاء") }}</button>
+                                                    <button type="submit" class="btn btn-danger">{{ tr("Confirm Unpublish", "تأكيد إيقاف النشر") }}</button>
                                                 </div>
                                             </form>
                                         </div>
@@ -118,7 +123,7 @@
                             </td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="6" class="text-center p-4">No sites created yet.</td></tr>
+                        <tr><td colspan="6" class="text-center p-4">{{ tr("No sites created yet.", "لم تضف منشآت بعد.") }}</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

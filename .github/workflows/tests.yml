@@ -1,0 +1,40 @@
+name: Booking checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  pilot:
+    strategy:
+      matrix:
+        python: ['3.12', '3.13']
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: isolated-ci
+          POSTGRES_DB: pilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pilot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: docker run --rm --network none -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile > /dev/null
+      - run: bash -n deploy/ec2.sh
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip check
+      - run: python tests/run.py
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:isolated-ci@127.0.0.1:5432/pilot

@@ -1,22 +1,52 @@
-from fastapi import APIRouter, Depends, Request, Form
-from sqlalchemy.orm import Session
-from typing import Optional, List
-from datetime import datetime, timedelta
-from fastapi.responses import RedirectResponse
+import hashlib
 import os
+import re
+import uuid
+from datetime import timedelta
+from math import ceil
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from jose import JWTError, jwt
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 import models
-from database import  get_db
-from core import templates, get_config, calculate_price, limiter, get_current_time, log_activity, check_inventory_availability
-from sqlalchemy import func
-from dotenv import load_dotenv
-
-load_dotenv()
+import notifications
+from notification_policy import effective
+from core import (
+    ALGORITHM,
+    SECRET_KEY,
+    create_access_token,
+    get_config,
+    limiter,
+    log_activity,
+    public_config,
+    secure_cookie_for_request,
+    templates,
+)
+from database import get_db
+from dates import (
+    get_current_time,
+    parse_hall_datetimes,
+    parse_hotel_datetimes,
+    validate_dates,
+)
+from guest_tools import phone_key
+from inventory import (
+    Inventory,
+    calculate_price,
+    payment_terms,
+    room_type_for_config,
+    service_charge,
+)
 
 booking_limit = os.getenv("Booking_limit_per_minute", "5/minute")
 search_limit = os.getenv("Search_limit_per_minute", "30/minute")
 
 router = APIRouter()
+
 
 def get_hotel_extension_from_request(request: Request) -> str:
     path_parts = request.url.path.split("/")
@@ -24,261 +54,535 @@ def get_hotel_extension_from_request(request: Request) -> str:
         return path_parts[1]
     return "unknown"
 
+
 def get_rate_limit_key(request: Request) -> str:
     ip = request.client.host if request.client else "unknown"
     ext = get_hotel_extension_from_request(request)
     return f"{ip}_{ext}"
+
 
 def track_visitor(request: Request, config_id: int, db: Session):
     try:
         ip = request.client.host if request.client else "0.0.0.0"
         ua = request.headers.get("user-agent", "unknown")
         path = request.url.path
-        new_visit = models.Visitor(site_config_id=config_id, ip_address=ip, user_agent=ua, path=path, timestamp=get_current_time())
-        db.add(new_visit); db.commit()
-    except Exception: db.rollback()
+        new_visit = models.Visitor(
+            site_config_id=config_id,
+            ip_address=ip,
+            user_agent=ua,
+            path=path,
+            timestamp=get_current_time(),
+        )
+        db.add(new_visit)
+        db.commit()
+    except Exception:
+        db.rollback()
+
 
 @router.get("/{extension}")
 @limiter.limit("30/minute", key_func=get_rate_limit_key)
 def hotel_home(request: Request, extension: str, db: Session = Depends(get_db)):
     config = get_config(extension, db)
-    if not config.is_active: return templates.TemplateResponse("maintenance.html", {"request": request})
-    track_visitor(request, config.id, db)   
+    if config.domain_state == "active" and not getattr(
+        request.state, "custom_host", None
+    ):
+        target = f"https://{config.custom_domain}/"
+        if request.query_params.get("lang") in {"ar", "en"}:
+            target += "?lang=" + request.query_params["lang"]
+        return RedirectResponse(target, 307)
+    if not config.is_active or config.suspended:
+        return templates.TemplateResponse("maintenance.html", {"request": request})
+    if os.getenv("TRACK_VISITORS") == "1":
+        track_visitor(request, config.id, db)
     logo_path = f"static/uploads/{extension}_logo.png"
     logo_url = f"/{logo_path}" if os.path.exists(logo_path) else None
-    
+
     # --- ROUTING SPLIT ---
-    if config.site_type == 'hall':
+    if config.site_type == "hall":
         # Only show active rooms
         active_rooms = [r for r in config.rooms if r.is_active]
-        return templates.TemplateResponse("hall_index.html", {"request": request, "config": config, "rooms": active_rooms, "hero_images": config.images, "logo_url": logo_url})
-    
+        return templates.TemplateResponse(
+            "hall_index.html",
+            {
+                "request": request,
+                "config": config,
+                "rooms": active_rooms,
+                "hero_images": sorted(
+                    config.images,
+                    key=lambda i: config.options.get("order", {}).get(str(i.id), 10000),
+                ),
+                "logo_url": logo_url,
+            },
+        )
+
     # Standard Hotel Logic
     active_rooms = [r for r in config.rooms if r.is_active]
-    indexFile = f"index{config.theme_id}.html"
-    return templates.TemplateResponse(indexFile, {"request": request, "config": config, "rooms": active_rooms, "hero_images": config.images, "logo_url": logo_url})
+    indexFile = "index1.html"
+    return templates.TemplateResponse(
+        indexFile,
+        {
+            "request": request,
+            "config": config,
+            "rooms": active_rooms,
+            "hero_images": sorted(
+                config.images,
+                key=lambda i: config.options.get("order", {}).get(str(i.id), 10000),
+            ),
+            "logo_url": logo_url,
+        },
+    )
 
-# --- HOTEL SEARCH ---
+
+def logo(extension):
+    path = f"static/uploads/{extension}_logo.png"
+    return f"/{path}" if os.path.exists(path) else None
+
+
+def search_error(request, config):
+    return templates.TemplateResponse(
+        request=request,
+        name="hall_index.html" if config.site_type == "hall" else "index1.html",
+        context={
+            "config": config,
+            "rooms": [r for r in config.rooms if r.is_active],
+            "hero_images": sorted(
+                config.images,
+                key=lambda i: config.options.get("order", {}).get(str(i.id), 10000),
+            ),
+            "logo_url": logo(config.extension),
+            "error": "تحقق من التاريخ والمدة وعدد الضيوف. يمكن الحجز حتى سنة مقدماً.",
+        },
+        status_code=400,
+    )
+
+
 @router.post("/{extension}/search")
 @limiter.limit(search_limit, key_func=get_rate_limit_key)
-def hotel_search(request: Request, extension: str, check_in: str = Form(...), check_out: str = Form(...), guests: int = Form(1), db: Session = Depends(get_db)):
-    config = get_config(extension, db)
-    track_visitor(request, config.id, db)
-    logo_path = f"static/uploads/{extension}_logo.png"
-    logo_url = f"/{logo_path}" if os.path.exists(logo_path) else None
-    indexFile = f"index{config.theme_id}.html"
+def hotel_search_form(
+    request: Request,
+    extension: str,
+    check_in: str = Form(...),
+    check_out: str = Form(...),
+    guests: int = Form(1),
+    db: Session = Depends(get_db),
+):
+    return hotel_search(
+        request=request,
+        extension=extension,
+        check_in=check_in,
+        check_out=check_out,
+        guests=guests,
+        db=db,
+    )
 
-    try: c_in = datetime.strptime(check_in, "%Y-%m-%d"); c_out = datetime.strptime(check_out, "%Y-%m-%d")
-    except: return templates.TemplateResponse(indexFile, {"request": request, "config": config, "rooms": config.rooms, "hero_images": config.images, "error": "Invalid dates.", "logo_url": logo_url})
 
-    if c_out <= c_in: return templates.TemplateResponse(indexFile, {"request": request, "config": config, "rooms": config.rooms, "hero_images": config.images, "error": "Check-out must be after check-in.", "logo_url": logo_url})
-    
-    max_days = config.max_booking_days if config.max_booking_days is not None else 10
-    if (c_out - c_in).days > max_days:
-        return templates.TemplateResponse(indexFile, {"request": request, "config": config, "rooms": config.rooms, "hero_images": config.images, "error": f"Maximum booking length is {max_days} days.", "logo_url": logo_url})
+@router.get("/{extension}/search")
+@limiter.limit(search_limit, key_func=get_rate_limit_key)
+def hotel_search(
+    request: Request,
+    extension: str,
+    check_in: str,
+    check_out: str,
+    guests: int = 1,
+    db: Session = Depends(get_db),
+):
+    config = public_config(extension, db)
+    if config.site_type == "hall":
+        raise HTTPException(404)
+    try:
+        start, end = parse_hotel_datetimes(check_in, check_out, config)
+        validate_dates(config, start, end)
+        if not 1 <= guests <= 10000:
+            raise ValueError()
+    except ValueError:
+        return search_error(request, config)
+    rooms = []
+    for room in config.rooms:
+        if not room.is_active or not room.capacity:
+            continue
+        needed = ceil(guests / room.capacity)
+        if needed > (config.max_rooms_per_booking or 2):
+            continue
+        available = Inventory(db, room, start, end).available(start, end)
+        if len(available) >= needed:
+            room.needed = needed
+            room.dynamic_total = calculate_price(
+                db, config.id, room.id, start, end, needed
+            )
+            rooms.append(room)
+    return templates.TemplateResponse(
+        request=request,
+        name="search_results.html",
+        context={
+            "config": config,
+            "rooms": rooms,
+            "check_in": check_in,
+            "check_out": check_out,
+            "guests": guests,
+            "logo_url": logo(extension),
+        },
+    )
 
-    available_rooms = []
-    for r in config.rooms:
-        if not r.is_active: continue
-        if r.capacity < guests: continue
-        is_avail, count = check_inventory_availability(db, config.id, r.id, c_in, c_out, r.total_quantity)
-        if is_avail:
-            r.dynamic_total = calculate_price(db, config.id, r.id, c_in, c_out, 1)
-            r.available_now = count
-            available_rooms.append(r)
-    return templates.TemplateResponse("search_results.html", {"request": request, "config": config, "rooms": available_rooms, "check_in": check_in, "check_out": check_out, "guests": guests, "logo_url": logo_url})
 
-# --- HALL SEARCH ---
 @router.post("/{extension}/search_hall")
 @limiter.limit(search_limit, key_func=get_rate_limit_key)
-def hall_search(request: Request, extension: str, booking_date: str = Form(...), session_type: str = Form(...), db: Session = Depends(get_db)):
-    config = get_config(extension, db)
-    track_visitor(request, config.id, db)
-    logo_path = f"static/uploads/{extension}_logo.png"
-    logo_url = f"/{logo_path}" if os.path.exists(logo_path) else None
-    
+def hall_search_form(
+    request: Request,
+    extension: str,
+    booking_date: str = Form(...),
+    session_type: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    return hall_search(
+        request=request,
+        extension=extension,
+        booking_date=booking_date,
+        session_type=session_type,
+        db=db,
+    )
+
+
+@router.get("/{extension}/search_hall")
+@limiter.limit(search_limit, key_func=get_rate_limit_key)
+def hall_search(
+    request: Request,
+    extension: str,
+    booking_date: str,
+    session_type: str,
+    db: Session = Depends(get_db),
+):
+    config = public_config(extension, db)
+    if config.site_type != "hall":
+        raise HTTPException(404)
     try:
-        b_date = datetime.strptime(booking_date, "%Y-%m-%d")
-        
-        # Determine exact Time Slots based on Session
-        # Morning: 09:00 - 14:00
-        # Evening: 16:00 - 23:59
-        
-        c_in, c_out = None, None
-        
-        if session_type == 'Morning':
-            c_in = b_date.replace(hour=9, minute=0, second=0)
-            c_out = b_date.replace(hour=14, minute=0, second=0)
-        elif session_type == 'Evening':
-            c_in = b_date.replace(hour=16, minute=0, second=0)
-            c_out = b_date.replace(hour=23, minute=59, second=59)
-        else:
-             return templates.TemplateResponse("hall_index.html", {"request": request, "config": config, "rooms": config.rooms, "error": "Invalid session type", "logo_url": logo_url})
-             
-    except:
-         return templates.TemplateResponse("hall_index.html", {"request": request, "config": config, "rooms": config.rooms, "error": "Invalid date", "logo_url": logo_url})
+        start, end = parse_hall_datetimes(booking_date, session_type, config)
+        validate_dates(config, start, end)
+    except ValueError:
+        return search_error(request, config)
+    rooms = []
+    for room in config.rooms:
+        if (
+            room.is_active
+            and room.session_type == session_type
+            and Inventory(db, room, start, end).available(start, end)
+        ):
+            room.dynamic_total = calculate_price(db, config.id, room.id, start, end, 1)
+            rooms.append(room)
+    return templates.TemplateResponse(
+        request=request,
+        name="hall_search_results.html",
+        context={
+            "config": config,
+            "rooms": rooms,
+            "booking_date": booking_date,
+            "session_type": session_type,
+            "check_in_iso": start.isoformat(),
+            "check_out_iso": end.isoformat(),
+            "logo_url": logo(extension),
+        },
+    )
 
-    available_rooms = []
-    for r in config.rooms:
-        # Strict matching: "Morning Venue" room only shows for Morning session.
-        if "Morning" in r.name and session_type != "Morning": continue
-        if "Evening" in r.name and session_type != "Evening": continue
-        
-        if not r.is_active: continue
 
-        is_avail, count = check_inventory_availability(db, config.id, r.id, c_in, c_out, r.total_quantity)
-        if is_avail:
-            # Halls are usually 1 day price, so calculate price for 1 unit of time
-            # Note: ensure calculate_price works for <1 day duration or same day
-            r.dynamic_total = calculate_price(db, config.id, r.id, c_in, c_out, 1)
-            r.available_now = count
-            available_rooms.append(r)
-            
-    return templates.TemplateResponse("hall_search_results.html", {
-        "request": request, 
-        "config": config, 
-        "rooms": available_rooms, 
-        "booking_date": booking_date, 
-        "session_type": session_type,
-        "check_in_iso": c_in.isoformat(),
-        "check_out_iso": c_out.isoformat(),
-        "logo_url": logo_url
-    })
+def interval(config, room, check_in, check_out):
+    if config.site_type == "hall":
+        start, end = parse_hall_datetimes(check_in[:10], room.session_type, config)
+        if (check_in, check_out) != (start.isoformat(), end.isoformat()):
+            raise ValueError("Session mismatch")
+    else:
+        start, end = parse_hotel_datetimes(check_in, check_out, config)
+    validate_dates(config, start, end)
+    return start, end
 
-# --- SHARED BOOKING PAGE & CONFIRMATION ---
+
+def booking_form(
+    db, request, config, room, start, end, guests=1, quantity=1, error=None, guest=None
+):
+    hall = config.site_type == "hall"
+    return templates.TemplateResponse(
+        request=request,
+        name="hall_booking.html" if hall else "booking.html",
+        context={
+            "config": config,
+            "room": room,
+            "updates_available": effective(db, config).allows(
+                config.options.get("channel")
+            )
+            and notifications.channel_ready(config.options.get("channel")),
+            "logo_url": logo(config.extension),
+            "error": error,
+            "guest": guest or {},
+            "check_in": start.isoformat(),
+            "check_out": end.isoformat(),
+            "display_date": start.date(),
+            "display_time": "صباحاً 09:00 – 14:00"
+            if start.hour == 9
+            else "مساءً 16:00 – 00:00",
+            "prefill_check_in": start.date(),
+            "prefill_check_out": end.date(),
+            "prefill_guests": guests,
+            "quantity": quantity,
+            "request_key": uuid.uuid4().hex,
+        },
+        status_code=409 if error else 200,
+    )
+
 
 @router.get("/{extension}/book/{room_id}")
-def book_page(request: Request, extension: str, room_id: int, check_in: Optional[str] = None, check_out: Optional[str] = None, guests: int = 1, db: Session = Depends(get_db)):
-    config = get_config(extension, db)
-    logo_path = f"static/uploads/{extension}_logo.png"
-    logo_url = f"/{logo_path}" if os.path.exists(logo_path) else None
-    
-    room = db.query(models.RoomType).filter(models.RoomType.id == room_id, models.RoomType.site_config_id == config.id).first()
-    
-    if config.site_type == 'hall':
-        # For Halls, we need the ISOfmt strings passed from search
-        # If accessing directly, redirect to search because dates are complex
-        if not check_in or not check_out:
-             return RedirectResponse(f"/{extension}", status_code=303)
-             
-        # Create a nice display string for the user
-        try:
-            dt_in = datetime.fromisoformat(check_in)
-            display_date = dt_in.strftime("%Y-%m-%d")
-            display_time = "Morning (09:00 - 14:00)" if dt_in.hour == 9 else "Evening (16:00 - 00:00)"
-        except:
-            display_date = "Invalid Date"
-            display_time = ""
-            
-        return templates.TemplateResponse("hall_booking.html", {
-            "request": request, "config": config, "room": room, 
-            "check_in": check_in, "check_out": check_out, # Hidden inputs
-            "display_date": display_date, "display_time": display_time,
-            "logo_url": logo_url
-        })
+def book_page(
+    request: Request,
+    extension: str,
+    room_id: int,
+    check_in: Optional[str] = None,
+    check_out: Optional[str] = None,
+    guests: int = 1,
+    db: Session = Depends(get_db),
+):
+    config = public_config(extension, db)
+    room = room_type_for_config(db, config.id, room_id)
+    if not room:
+        raise HTTPException(404)
+    today = get_current_time().date()
+    try:
+        start, end = interval(
+            config,
+            room,
+            check_in or str(today),
+            check_out or str(today + timedelta(days=1)),
+        )
+    except ValueError:
+        return RedirectResponse(f"{request.state.public_path or '/'}#search", 303)
+    room.dynamic_total = calculate_price(db, config.id, room.id, start, end, 1)
+    return booking_form(
+        db,
+        request,
+        config,
+        room,
+        start,
+        end,
+        guests,
+        max(1, ceil(guests / max(1, room.capacity))),
+    )
 
-    # Hotel Logic
-    if not check_in or not check_out:
-        now = get_current_time()
-        check_in = now.strftime("%Y-%m-%d"); check_out = (now + timedelta(days=1)).strftime("%Y-%m-%d")
-    return templates.TemplateResponse("booking.html", {"request": request, "config": config, "room": room, "prefill_check_in": check_in, "prefill_check_out": check_out, "prefill_guests": guests, "logo_url": logo_url})
 
 @router.post("/{extension}/book/confirm")
 @limiter.limit(booking_limit, key_func=get_rate_limit_key)
-def book_confirm(request: Request, extension: str, room_id: int = Form(...), guest_name: str = Form(...), guest_email: Optional[str] = Form(None), guest_phone: Optional[str] = Form(None), check_in: str = Form(...), check_out: str = Form(...), rooms_needed: int = Form(1), guests_count: int = Form(1), db: Session = Depends(get_db)):
-    config = get_config(extension, db)
-    logo_path = f"static/uploads/{extension}_logo.png"
-    logo_url = f"/{logo_path}" if os.path.exists(logo_path) else None
-    
+def book_confirm(
+    request: Request,
+    extension: str,
+    room_id: int = Form(...),
+    guest_name: str = Form(..., max_length=120),
+    guest_phone: str = Form(..., max_length=32),
+    guest_email: Optional[str] = Form(None, max_length=254),
+    services: list[str] = Form([]),
+    updates: str = Form("", max_length=10),
+    otp: str = Form("", max_length=10),
+    check_in: str = Form(...),
+    check_out: str = Form(...),
+    rooms_needed: int = Form(1),
+    guests_count: int = Form(1),
+    request_key: str = Form(..., pattern="^[a-f0-9]{32}$"),
+    db: Session = Depends(get_db),
+):
+    from guest_tools import check_phone
+    from localization import language
+
+    config = public_config(extension, db)
+    check_phone(request, config, guest_phone, otp, "book")
+    config = public_config(extension, db, lock=True)
+    room = room_type_for_config(db, config.id, room_id, for_update=True)
+    if not room:
+        raise HTTPException(404)
     try:
-        # Auto-detect format. 
-        # Hotel sends "YYYY-MM-DD". Hall sends ISO format "YYYY-MM-DDTHH:MM:SS".
-        if 'T' in check_in:
-            c_in = datetime.fromisoformat(check_in)
-            c_out = datetime.fromisoformat(check_out)
-        else:
-            c_in = datetime.strptime(check_in, "%Y-%m-%d").replace(hour=14, minute=0)
-            c_out = datetime.strptime(check_out, "%Y-%m-%d").replace(hour=11, minute=0)
+        start, end = interval(config, room, check_in, check_out)
     except ValueError:
-        return templates.TemplateResponse("booking.html", {"request": request, "config": config, "room": db.query(models.RoomType).get(room_id), "error": "Invalid dates provided.", "prefill_check_in": check_in, "prefill_check_out": check_out, "logo_url": logo_url})
+        return search_error(request, config)
+    hall = config.site_type == "hall"
 
-    max_rooms = config.max_rooms_per_booking if config.max_rooms_per_booking is not None else 2
-    max_days = config.max_booking_days if config.max_booking_days is not None else 10
+    def reject(msg):
+        room.dynamic_total = calculate_price(db, config.id, room.id, start, end, 1)
+        return booking_form(
+            db,
+            request,
+            config,
+            room,
+            start,
+            end,
+            guests_count,
+            rooms_needed,
+            msg,
+            {"name": guest_name, "phone": guest_phone, "email": guest_email},
+        )
 
-    room_preview = db.query(models.RoomType).get(room_id)
-
-    if rooms_needed > max_rooms:
-        return templates.TemplateResponse("booking.html", {"request": request, "config": config, "room": room_preview, "error": f"You can only book up to {max_rooms} rooms at once.", "prefill_check_in": check_in, "prefill_check_out": check_out, "logo_url": logo_url})
-
-    if (c_out - c_in).days > max_days:
-        return templates.TemplateResponse("booking.html", {"request": request, "config": config, "room": room_preview, "error": f"Stay cannot exceed {max_days} days.", "prefill_check_in": check_in, "prefill_check_out": check_out, "logo_url": logo_url})
-
+    if updates and (
+        updates != config.options.get("channel")
+        or updates not in ("sms", "whatsapp", "email")
+        or not effective(db, config).allows(updates)
+        or not notifications.channel_ready(updates)
+    ):
+        return reject(
+            "Notification settings changed. Please review your selection. — تغيرت إعدادات الإشعارات، راجع اختيارك."
+        )
+    if updates == "email" and not re.fullmatch(
+        r"[^\s,;<>@]+@[^\s,;<>@]+\.[^\s,;<>@]+", guest_email or ""
+    ):
+        return reject(
+            "Enter your email for updates. — أدخل بريدك الإلكتروني لتلقي التحديثات."
+        )
+    if not guest_name.strip() or not 7 <= sum(c.isdigit() for c in guest_phone) <= 15:
+        return reject("أدخل الاسم ورقم هاتف صحيحاً.")
+    if (
+        guests_count < rooms_needed
+        or not 1 <= rooms_needed <= (1 if hall else config.max_rooms_per_booking or 2)
+        or not 1 <= guests_count <= room.capacity * rooms_needed
+    ):
+        return reject("عدد الضيوف أو الغرف يتجاوز السعة المتاحة.")
+    if db.query(models.Booking.id).filter_by(request_key=request_key).first():
+        return reject("تم استلام هذا الطلب من قبل. تواصل مع المنشأة لمتابعته.")
+    units = Inventory(db, room, start, end).available(start, end)
+    if len(units) < rooms_needed:
+        return reject("لم يعد هذا الموعد متاحاً. اختر تاريخاً آخر.")
+    price = calculate_price(db, config.id, room.id, start, end, 1) + service_charge(
+        config, services
+    )
+    bookings = []
+    expiry = get_current_time() + timedelta(hours=config.booking_expiration_hours or 24)
+    remaining = guests_count
+    for i, unit in enumerate(units[:rooms_needed]):
+        party = ceil(remaining / (rooms_needed - i))
+        remaining -= party
+        booking = models.Booking(
+            site_config_id=config.id,
+            room_type_id=room.id,
+            room_unit_id=unit.id,
+            booking_code="RES-" + uuid.uuid4().hex[:12].upper(),
+            guest_name=guest_name.strip(),
+            guest_email=guest_email,
+            guest_phone=guest_phone.strip(),
+            check_in=start,
+            check_out=end,
+            total_price=price,
+            terms={
+                **payment_terms(config),
+                "services": [config.options["catalog"][k] for k in services],
+                "updates": updates,
+                "language": language(request),
+            },
+            hold_until=expiry,
+            rooms_booked=1,
+            guests_count=party,
+            request_key=request_key if not i else None,
+        )
+        db.add(booking)
+        bookings.append(booking)
+        log_activity(
+            db, config.id, "Guest", "Request", booking.booking_code, unit.label
+        )
     try:
-        # LOCKING
-        room_type = db.query(models.RoomType).filter(models.RoomType.id == room_id).with_for_update().first()
-        if not room_type: raise Exception("Room type not found")
-
-        is_avail, count = check_inventory_availability(db, config.id, room_id, c_in, c_out, room_type.total_quantity)
-        
-        if not is_avail or count < rooms_needed:
-            db.rollback() 
-            return templates.TemplateResponse("booking.html", {"request": request, "config": config, "room": room_type, "error": "Not enough rooms available for these dates (just booked by another guest).", "prefill_check_in": check_in, "prefill_check_out": check_out, "logo_url": logo_url})
-
-        # ASSIGNMENT
-        all_units = db.query(models.RoomUnit).filter(models.RoomUnit.room_type_id == room_id).all()
-        assigned_units = []
-        for _ in range(rooms_needed):
-            best_unit = None; min_gap = float('inf'); candidates = []
-            for u in all_units:
-                if u in assigned_units: continue
-                # Exact time overlap check
-                conflict = db.query(models.Booking).filter(models.Booking.room_unit_id == u.id, models.Booking.check_in < c_out, models.Booking.check_out > c_in, models.Booking.status.in_(['confirmed','pending','checked_in'])).first()
-                maint = db.query(models.MaintenanceBlock).filter(models.MaintenanceBlock.room_unit_id == u.id, models.MaintenanceBlock.start_date < c_out.date(), models.MaintenanceBlock.end_date > c_in.date()).first()
-                if not conflict and not maint: candidates.append(u)
-            
-            if not candidates: assigned_units.append(None); continue
-            
-            for u in candidates:
-                last_booking = db.query(models.Booking.check_out).filter(models.Booking.room_unit_id == u.id, models.Booking.check_out <= c_in, models.Booking.status.in_(['confirmed', 'checked_in', 'checked_out'])).order_by(models.Booking.check_out.desc()).first()
-                gap = (c_in - last_booking[0]).total_seconds() if last_booking else 999999999.0
-                if gap < min_gap: min_gap = gap; best_unit = u
-            assigned_units.append(best_unit)
-
-        # CREATE
-        total_one = calculate_price(db, config.id, room_id, c_in, c_out, 1)
-        total_all = total_one * rooms_needed; nights = (c_out - c_in).days
-        created_bookings = []
-        import uuid
-        
-        for i in range(rooms_needed):
-            unit = assigned_units[i]; unit_id = unit.id if unit else None
-            b_code = f"RES-{uuid.uuid4().hex[:6].upper()}"
-            bk = models.Booking(
-                site_config_id=config.id, 
-                room_type_id=room_id, 
-                room_unit_id=unit_id, 
-                booking_code=b_code, 
-                guest_name=guest_name, 
-                guest_email=guest_email, 
-                guest_phone=guest_phone, 
-                check_in=c_in, 
-                check_out=c_out, 
-                total_price=total_one, 
-                rooms_booked=1, 
-                guests_count=guests_count, 
-                created_at=get_current_time()
-            )
-            db.add(bk)
-            created_bookings.append(bk)
-            
-            log_msg = f"{guest_name} booked {unit.label if unit else 'UNASSIGNED'} ({'Hall Slot' if config.site_type == 'hall' else 'Hotel Stay'})"
-            log_activity(db, config.id, "Guest", "New Booking", b_code, log_msg)
-        
         db.commit()
-        
-        return templates.TemplateResponse("success.html", {"request": request, "config": config, "bookings": created_bookings, "total_cost": total_all, "nights": nights, "logo_url": logo_url})
-
-    except Exception as e:
+    except IntegrityError:
         db.rollback()
-        print(f"Booking Error: {e}") 
-        return templates.TemplateResponse("booking.html", {"request": request, "config": config, "room": room_preview, "error": "An internal error occurred. Please try again.", "prefill_check_in": check_in, "prefill_check_out": check_out, "logo_url": logo_url})
+        if db.query(models.Booking.id).filter_by(request_key=request_key).first():
+            return reject("تم استلام هذا الطلب من قبل.")
+        raise
+    return issue_receipt(request, config, bookings)
+
+
+def issue_receipt(request, config, bookings):
+    # The receipt URL alone grants no access. A separate path for each request
+    # lets guests revisit multiple reservations on the same device.
+    receipt_id = uuid.uuid4().hex
+    path = f"{request.state.public_path}/receipt/{receipt_id}"
+    lifetime = timedelta(hours=(config.booking_expiration_hours or 24) + 24)
+    token = create_access_token(
+        {
+            "purpose": "receipt",
+            "site": config.id,
+            "receipt": receipt_id,
+            "ids": [b.id for b in bookings],
+            "phones": hashlib.sha256(
+                "".join(phone_key(b.guest_phone) for b in bookings).encode()
+            ).hexdigest(),
+        },
+        lifetime,
+    )
+    response = show_receipt(request, config, bookings, path)
+    response.set_cookie(
+        "reservation",
+        token,
+        path=path,
+        httponly=True,
+        samesite="lax",
+        secure=secure_cookie_for_request(request),
+        max_age=int(lifetime.total_seconds()),
+    )
+    return response
+
+
+def show_receipt(request, config, bookings, path):
+    now = get_current_time()
+    for b in bookings:
+        b.receipt_status = (
+            "expired" if b.status == "pending" and b.hold_until <= now else b.status
+        )
+    pending = next((b for b in bookings if b.receipt_status == "pending"), None)
+    return templates.TemplateResponse(
+        request=request,
+        name="success.html",
+        context={
+            "config": config,
+            "bookings": bookings,
+            "receipt_path": path,
+            "pending": pending,
+            "total_cost": sum(
+                b.total_price
+                for b in bookings
+                if b.receipt_status not in {"expired", "cancelled"}
+            ),
+            "logo_url": logo(config.extension),
+        },
+    )
+
+
+@router.get("/{extension}/receipt/{receipt_id}")
+def receipt(
+    request: Request, extension: str, receipt_id: str, db: Session = Depends(get_db)
+):
+    config = public_config(extension, db)
+    bookings = receipt_rows(request, config, receipt_id, db)
+    return show_receipt(
+        request, config, bookings, f"{request.state.public_path}/receipt/{receipt_id}"
+    )
+
+
+def receipt_rows(request, config, receipt_id, db):
+    try:
+        claims = jwt.decode(
+            request.cookies.get("reservation", ""), SECRET_KEY, algorithms=[ALGORITHM]
+        )
+    except JWTError:
+        raise HTTPException(404)
+    if (
+        claims.get("purpose") != "receipt"
+        or claims.get("site") != config.id
+        or claims.get("receipt") != receipt_id
+    ):
+        raise HTTPException(404)
+    bookings = (
+        db.query(models.Booking)
+        .filter(
+            models.Booking.site_config_id == config.id,
+            models.Booking.id.in_(claims["ids"]),
+        )
+        .order_by(models.Booking.id)
+        .all()
+    )
+    if not bookings or len(bookings) != len(claims["ids"]):
+        raise HTTPException(404)
+    if (
+        claims.get("phones")
+        != hashlib.sha256(
+            "".join(phone_key(b.guest_phone) for b in bookings).encode()
+        ).hexdigest()
+    ):
+        raise HTTPException(404)
+    return bookings

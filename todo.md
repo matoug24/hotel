@@ -1,27 +1,26 @@
+consolidate the html files and css into one file.
+
 - test real booking scenarios.
-- make the the final changes. house rules in hte booking process to agree on.
 
 - Have 5 different css files.
-schema
-security
+
+
 - Get it in Arabic.
 
-- Get domeain name. check LibyanHolidays.com
-- make classic site.
 
-- Get ec2 for testing. 
 
 - future work:
  - otp for booking
  - limit visitors
  - integrate with facebook messenger
  - direct payment.
+ - office payemnt
 
 
 
-Libya 2222Nagwa
 
-in the Tape Chart tab, add new box like the Arrival Today, etc, that says New Requests. that is the number of pending bookings.
+[Removed possible credential]
+
 
 in the finianical tab, remove futrue deposite and make the outstanding for the next 7 days, and the revenue in the past 7 days and change the recent  transactions to only today transaction.
 
@@ -50,3 +49,7 @@ booking, booked rooms ??
 I see datetime.utcnow()
 
 add new featrues to hotel, logest booking days, max rooms, and make the limiter selectable in the settings page of the amin page. @router.post("/app/{extension}/search") adn @router.post("/app/{extension}/book/confirm"). also, change the limit to be function of the ip and the externsion as well. so i want tthe limit to be separate for each hotel page.
+
+
+- issues:
+- admin can overbook

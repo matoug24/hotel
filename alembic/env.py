@@ -21,7 +21,7 @@ import models  # Must import models so Base knows about them
 config = context.config
 # --- 3. OVERRIDE THE DATABASE URL ---
 # This ensures Alembic uses the same URL as your FastAPI app
-config.set_main_option("sqlalchemy.url", SQLALCHEMY_DATABASE_URL)
+config.set_main_option("sqlalchemy.url", SQLALCHEMY_DATABASE_URL.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
