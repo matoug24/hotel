@@ -13,7 +13,8 @@ source /etc/os-release
 [[ -t 0 ]] || die "Use an interactive SSH session."
 git diff --quiet HEAD -- || die "Commit or set aside local edits first."
 revision=$(git rev-parse HEAD)
-sudo -v
+# Ubuntu cloud images can allow commands without a password but still prompt for sudo -v.
+sudo -n true || die "This installer needs an EC2 account with passwordless sudo. Check the Ubuntu image and SSH user."
 if sudo test -e "$config/revision"; then
     [[ $(sudo cat "$config/revision") == "$revision" ]] || die "Already installed. Use the upgrade instructions in DEPLOY.md."
 else
