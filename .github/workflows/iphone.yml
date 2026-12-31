@@ -12,9 +12,21 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - working-directory: ios
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen and report build tools
         run: |
-          xcodegen generate
-          xcodebuild -project LibyanBooking.xcodeproj -scheme LibyanBooking -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
+          brew install xcodegen
+          xcodegen --version
+          xcodebuild -version
+          xcrun swift --version
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Compile unsigned iPhone simulator app
+        working-directory: ios
+        run: |
+          xcodebuild -quiet -project LibyanBooking.xcodeproj -scheme LibyanBooking \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO build

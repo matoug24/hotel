@@ -3,3 +3,37 @@
 static/uploads/** export-ignore
 todo.md export-ignore
 "static/css/theme1 - Copy.css" export-ignore
+
+.env export-ignore
+.env.* export-ignore
+.env.example -export-ignore
+*.env export-ignore
+*.key export-ignore
+*.pem export-ignore
+*.p8 export-ignore
+*.p12 export-ignore
+*.pfx export-ignore
+*.dump export-ignore
+*.sql export-ignore
+*.sqlite* export-ignore
+*.db export-ignore
+*.bak export-ignore
+*.backup export-ignore
+*.zip export-ignore
+*.log export-ignore
+*.tar* export-ignore
+*.tgz export-ignore
+*.7z export-ignore
+*.jks export-ignore
+*.keystore export-ignore
+*.mobileprovision export-ignore
+*.sql.gz export-ignore
+*.dump.gz export-ignore
+credentials.json export-ignore
+id_rsa export-ignore
+id_ed25519 export-ignore
+backups/** export-ignore
+secrets/** export-ignore
+.review-tools/** export-ignore
+review/** export-ignore
+.backup-status/** export-ignore
