@@ -31,3 +31,27 @@ DerivedData/
 *.xcarchive/
 
 .backup-status/
+
+# Private local data and generated release material
+*.pfx
+*.jks
+*.keystore
+*.sqlite
+*.sqlite3
+*.db
+*.bak
+*.sql.gz
+*.dump.gz
+*.env
+*.env.*
+!.env.example
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+backups/
+secrets/
+credentials.json
+id_rsa
+id_ed25519
