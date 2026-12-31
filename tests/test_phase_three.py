@@ -70,6 +70,64 @@ class Workflow(unittest.TestCase):
                 )
             db.commit()
 
+    def test_logo_commit_failure_preserves_current_version(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from routers.admin_settings import upload_logo
+        from routers.public import logo
+
+        with SessionLocal() as db:
+            site = db.get(m.SiteConfig, self.site)
+            previous = site.logo_url
+            context = {"config": site, "user": SimpleNamespace(role="admin", username="desk")}
+            try:
+                with patch("routers.admin_settings.validate_and_save_image") as encode:
+                    asyncio.run(upload_logo(site.extension, None, context, db))
+                    published = logo(site)
+                    self.assertEqual(published, "/" + encode.call_args.args[1])
+                    with patch.object(db, "commit", side_effect=RuntimeError("Commit interrupted")):
+                        with self.assertRaisesRegex(RuntimeError, "Commit interrupted"):
+                            asyncio.run(upload_logo(site.extension, None, context, db))
+                    self.assertNotEqual(published, "/" + encode.call_args.args[1])
+                    db.rollback()
+                    self.assertEqual(logo(site), published)
+            finally:
+                site.logo_url = previous
+                db.commit()
+
+    def test_expiration_heartbeat_and_manual_push(self):
+        from core import process_expired_bookings, expiration_status
+        from dates import get_current_time
+        from datetime import timedelta
+        from notifications import reminders
+        from unittest.mock import patch
+
+        with SessionLocal() as db:
+            with patch.object(db, "query", side_effect=RuntimeError("Simulated outage")):
+                with self.assertLogs("hotel_app", level="ERROR"):
+                    process_expired_bookings(db)
+            self.assertEqual(expiration_status(db)["state"], "failed")
+            process_expired_bookings(db)
+            self.assertEqual(expiration_status(db)["state"], "ok")
+            with patch("core.get_current_time", return_value=get_current_time()+timedelta(minutes=11)):
+                self.assertEqual(expiration_status(db)["state"], "stalled")
+            notice = db.query(m.Notice).filter_by(site_config_id=self.site).first()
+            self.assertIsNotNone(notice)
+            row = m.Outbound(notice_id=notice.id, state="sending", recipient="admin",
+                             due=get_current_time()-timedelta(minutes=3), channel="web")
+            db.add(row)
+            db.commit()
+            reminders()
+            db.refresh(row)
+            self.assertEqual((row.state, row.reason), ("failed", "uncertain"))
+            path = f"/owner/notifications/{row.id}/follow-up"
+            self.assertIn(path, self.owner.get("/owner/notifications").text)
+            self.assertIn(f"/lagoon/admin/messages/{row.id}",
+                          self.admin.get("/lagoon/admin/desk?tab=messages").text)
+            self.assertEqual(post(self.owner, path, note="Called desk").status_code, 303)
+            self.assertEqual(post(self.owner, path, note="Duplicate").status_code, 409)
+
     def test_work(self):
         self.assertIn(
             "LAGOON-41", self.admin.get("/lagoon/admin/work?view=balances&page=2").text

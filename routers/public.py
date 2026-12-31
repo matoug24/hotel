@@ -1,4 +1,6 @@
 import hashlib
+import hmac
+import json
 import os
 import re
 import uuid
@@ -97,12 +99,11 @@ def hotel_home(request: Request, extension: str, db: Session = Depends(get_db)):
         return templates.TemplateResponse(
             request=request,
             name="maintenance.html",
-            context={"config": config, "logo_url": logo(extension)},
+            context={"config": config, "logo_url": logo(config)},
         )
     if os.getenv("TRACK_VISITORS") == "1":
         track_visitor(request, config.id, db)
-    logo_path = f"static/uploads/{extension}_logo.png"
-    logo_url = f"/{logo_path}" if os.path.exists(logo_path) else None
+    logo_url = logo(config)
 
     active_rooms = [r for r in config.rooms if r.is_active]
     return templates.TemplateResponse(
@@ -121,8 +122,10 @@ def hotel_home(request: Request, extension: str, db: Session = Depends(get_db)):
     )
 
 
-def logo(extension):
-    path = f"static/uploads/{extension}_logo.png"
+def logo(config):
+    if config.logo_url is not None:
+        return config.logo_url or None
+    path = f"static/uploads/{config.extension}_logo.png"
     return f"/{path}" if os.path.exists(path) else None
 
 
@@ -137,7 +140,7 @@ def search_error(request, config):
                 config.images,
                 key=lambda i: config.options.get("order", {}).get(str(i.id), 10000),
             ),
-            "logo_url": logo(config.extension),
+            "logo_url": logo(config),
             "error": "تحقق من التاريخ والمدة وعدد الضيوف. يمكن الحجز حتى سنة مقدماً.",
         },
         status_code=400,
@@ -158,7 +161,7 @@ def space(
         context=dict(
             config=config,
             room=room,
-            logo_url=logo(extension),
+            logo_url=logo(config),
             rooms=[r for r in config.rooms if r.is_active and r.id != room.id],
         ),
     )
@@ -265,7 +268,7 @@ def hotel_search(
             "alternatives": []
             if rooms
             else alternative_dates(db, config, start, end, guests),
-            "logo_url": logo(extension),
+            "logo_url": logo(config),
         },
     )
 
@@ -357,7 +360,7 @@ def hall_search(
             ),
             "check_in_iso": start.isoformat(),
             "check_out_iso": end.isoformat(),
-            "logo_url": logo(extension),
+            "logo_url": logo(config),
         },
     )
 
@@ -387,7 +390,7 @@ def booking_form(
                 config.options.get("channel")
             )
             and notifications.channel_ready(config.options.get("channel")),
-            "logo_url": logo(config.extension),
+            "logo_url": logo(config),
             "error": error,
             "guest": guest or {},
             "check_in": start.isoformat(),
@@ -472,6 +475,35 @@ def book_confirm(
     from localization import language
 
     config = public_config(extension, db, lock=True)
+    # Bind recovery to the signed browser cookie and the exact business fields.
+    # OTPs and transient quote signatures are never stored or replayed.
+    fingerprint = hmac.new(SECRET_KEY.encode(), json.dumps([
+        request.state.csrf_token, config.id, request_key, room_id, check_in, check_out,
+        rooms_needed, guests_count, guest_name, guest_phone, guest_email, services, updates,
+    ]).encode(), hashlib.sha256).hexdigest()
+    original = db.query(models.Booking).filter_by(
+        site_config_id=config.id, request_key=request_key
+    ).first()
+    if original:
+        rows = [original]
+        if original.group_code:
+            rows = db.query(models.Booking).filter_by(
+                site_config_id=config.id, group_code=original.group_code
+            ).order_by(models.Booking.id).all()
+        if (
+            len(rows) == rooms_needed
+            and original.created_at + timedelta(hours=24) > get_current_time()
+            and all(
+                hmac.compare_digest((b.terms or {}).get("recovery", ""), fingerprint)
+                and phone_key(b.guest_phone) == phone_key(guest_phone)
+                for b in rows
+            )
+        ):
+            return issue_receipt(request, config, rows)
+        request.state.listing_brand = {
+            **getattr(request.state, "listing_brand", {}), "show_followup": True,
+        }
+        raise HTTPException(409, "Use booking follow-up to check this request. استخدم متابعة الحجز للتحقق من الطلب.")
     room = room_type_for_config(db, config.id, room_id, for_update=True)
     if not room:
         raise HTTPException(404)
@@ -551,7 +583,7 @@ def book_confirm(
             status_code=409,
             context=dict(
                 config=config,
-                logo_url=logo(extension),
+                logo_url=logo(config),
                 room=room,
                 previous=previous
                 if previous and previous.get("kind") == "guest"
@@ -601,6 +633,7 @@ def book_confirm(
             terms={
                 **payment_terms(config),
                 "pricing": [pricing],
+                "recovery": fingerprint,
                 "discount": str(discount),
                 "services": [config.options["catalog"][k] for k in services],
                 "updates": updates,
@@ -686,7 +719,7 @@ def show_receipt(request, config, bookings, path):
                 for b in bookings
                 if b.receipt_status not in {"expired", "cancelled"}
             ),
-            "logo_url": logo(config.extension),
+            "logo_url": logo(config),
         },
     )
 

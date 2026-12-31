@@ -3,6 +3,8 @@ import hmac
 import io
 import logging
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import secrets
 from datetime import timedelta
 from typing import Optional
@@ -162,6 +164,17 @@ def log_activity(
 def validate_and_save_image(
     upload_file: UploadFile, destination: str, target_type: str
 ):
+    # Encode the whole set first. Only immutable, complete files become visible.
+    final = Path(destination)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=final.parent) as folder:
+        staged = Path(folder) / final.name
+        _encode_image(upload_file, str(staged), target_type)
+        for path in sorted(staged.parent.iterdir(), key=lambda p: p == staged):
+            os.replace(path, final.parent / path.name)
+
+
+def _encode_image(upload_file, destination, target_type):
     upload_file.file.seek(0, 2)
     file_size = upload_file.file.tell()
     upload_file.file.seek(0)
@@ -336,6 +349,31 @@ def verify_owner(request: Request, db: Session = Depends(get_db)):
     return True
 
 
+def expiration_status(db):
+    now = get_current_time()
+    run = db.get(models.ExpirationRun, 1)
+    stale = not run or not run.succeeded or run.succeeded < now - timedelta(minutes=10)
+    failed = run and run.failed and (not run.succeeded or run.failed > run.succeeded)
+    late = db.query(models.Booking.id).filter(
+        models.Booking.status == "pending",
+        (models.Booking.hold_until <= now - timedelta(minutes=5)) | models.Booking.hold_until.is_(None),
+    ).count()
+    return dict(last=run.succeeded if run else None, late=late,
+                state="failed" if failed else "stalled" if stale else "ok")
+
+
+def _expiration_tick(db, field):
+    from sqlalchemy.dialects.postgresql import insert
+    from sqlalchemy import func
+
+    table = models.ExpirationRun
+    value = get_current_time()
+    db.execute(insert(table).values(id=1, **{field: value}).on_conflict_do_update(
+        index_elements=[table.id],
+        set_={field: func.greatest(getattr(table, field), value)},
+    ))
+
+
 def process_expired_bookings(db: Session, config_id: Optional[int] = None):
     try:
         now_libya = get_current_time()
@@ -357,10 +395,19 @@ def process_expired_bookings(db: Session, config_id: Optional[int] = None):
                 booking.booking_code,
                 "Payment deadline expired",
             )
+        if config_id is None:
+            _expiration_tick(db, "succeeded")
         db.commit()
     except Exception:
         db.rollback()
         logger.exception("Expiration check failed")
+        if config_id is None:
+            try:
+                _expiration_tick(db, "failed")
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.error("Could not save expiration health")
 
 
 def set_password(user, password):

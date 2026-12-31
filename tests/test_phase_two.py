@@ -146,6 +146,23 @@ class FollowUp(unittest.TestCase):
         response = self.request(17, guest_phone="bad", services=["6"])
         self.assertIn("no longer available", response.text)
 
+    def test_group_recovery_requires_unchanged_contact(self):
+        key = uuid4().hex
+        initial = self.request(135, 2, request_key=key)
+        self.assertEqual(initial.status_code, 200)
+        first = self.db.query(m.Booking).filter_by(request_key=key).one()
+        rows = self.db.query(m.Booking).filter_by(group_code=first.group_code).all()
+        self.assertEqual(len(rows), 2)
+        again = self.request(135, 2, request_key=key)
+        self.assertEqual(again.status_code, 200)
+        for row in rows:
+            self.assertIn(row.booking_code, again.text)
+        rows[-1].guest_phone = "0919999999"
+        self.db.commit()
+        denied = self.request(135, 2, request_key=key)
+        self.assertEqual(denied.status_code, 409)
+        self.assertNotIn(first.booking_code, denied.text)
+
     def test_group_access_and_one_step(self):
         self.reserve(21, 2)
         code = self.b.group_code
@@ -228,6 +245,10 @@ class FollowUp(unittest.TestCase):
                 self.admin, path, result="accepted", payment_id=current.id
             ).status_code,
             303,
+        )
+        self.assertEqual(
+            self.change(correction_id=current.id, correction_amount="1",
+                        correction_reason="Already linked").status_code, 400
         )
         self.assertEqual(
             post(

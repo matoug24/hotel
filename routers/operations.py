@@ -18,6 +18,7 @@ import notifications
 import presentation
 from core import (
     PROPERTY_THEMES,
+    expiration_status,
     log_activity,
     templates,
     verify_hotel_admin,
@@ -92,7 +93,8 @@ def report(db, site, start, end):
         gross=sum(b.total_price for b in sold),
         balance=sum(b.total_price - b.deposit_amount for b in sold),
         received=sum(e.amount for e in entries if e.amount > 0),
-        refunds=-sum(e.amount for e in entries if e.amount < 0),
+        refunds=-sum(e.amount for e in entries if e.amount < 0 and not e.corrects_id),
+        corrections=-sum(e.amount for e in entries if e.corrects_id),
         net=sum(e.amount for e in entries),
         cancelled=sum(b.status == "cancelled" for b in bookings),
         days=days,
@@ -153,6 +155,7 @@ def desk(
             .filter(
                 m.Booking.site_config_id == site.id,
                 m.Booking.status.in_(["pending", "confirmed"]),
+                (m.Booking.status != "pending") | (m.Booking.hold_until > get_current_time()),
                 m.Booking.check_in >= get_current_time().replace(tzinfo=None),
             )
             .group_by(m.Booking.room_unit_id)
@@ -369,7 +372,7 @@ def export(
             ]
         )
     pay = wb.create_sheet("Payments")
-    pay.append(["Time in Tripoli", "Booking", "Change", "Currency", "Recorded by"])
+    pay.append(["Time in Tripoli", "Booking", "Change", "Currency", "Recorded by", "Payment ID", "Corrects payment", "Guest-visible reason"])
     for e in r["entries"]:
         pay.append(
             [
@@ -377,7 +380,7 @@ def export(
                 safe(e.reference),
                 e.amount,
                 e.currency,
-                safe(e.actor),
+                safe(e.actor), e.id, e.corrects_id, safe(e.correction_reason or ""),
             ]
         )
     stream = io.BytesIO()
@@ -424,7 +427,7 @@ def website_preview(request, site, db, f):
         config=site,
         preview=True,
         rooms=rooms,
-        logo_url=logo(site.extension),
+        logo_url=logo(site),
         hero_images=sorted(site.images, key=lambda i: order.get(str(i.id), len(order))),
     )
     page = f.get("preview_page", "home")
@@ -846,6 +849,9 @@ def available_payments(db, site_id, ids):
             m.Payment.site_id == site_id,
             m.Payment.booking_id.in_(ids),
             m.Payment.amount > 0,
+            ~m.Payment.id.in_(db.query(m.Payment.corrects_id).filter(
+                m.Payment.site_id == site_id, m.Payment.corrects_id.is_not(None)
+            )),
             ~db.query(m.GuestAction.id)
             .filter(m.GuestAction.payment_id == m.Payment.id)
             .exists(),
@@ -1018,7 +1024,7 @@ def storage(site):
     from pathlib import Path
 
     root = Path("static/uploads").resolve()
-    files = {root / (site.extension + "_logo.png")}
+    files = {root / Path(site.logo_url or (site.extension + "_logo.png")).name} if site.logo_url != "" else set()
     for img in list(site.images) + [img for room in site.rooms for img in room.images]:
         path = Path(img.image_url.lstrip("/")).resolve()
         if path.parent == root:
@@ -1068,10 +1074,34 @@ def notification_controls(
             ready=ready,
             labels=notifications.LABELS,
             counts=dict(counts),
+            push_issues=activity.filter(
+                m.Outbound.channel.in_(("ios", "web")), m.Outbound.state == "failed",
+                m.Outbound.follow_up.is_(None),
+            ).order_by(m.Outbound.id).limit(50).all(),
+            reasons=notifications.REASONS,
             recent=activity.order_by(m.Outbound.id.desc()).limit(25).all(),
             audit=audit.order_by(m.AuditLog.id.desc()).limit(10).all(),
         ),
     )
+
+
+@router.post("/owner/notifications/{message_id}/follow-up")
+def owner_follow_up(
+    message_id: int, note: str = Form(..., max_length=500),
+    db: Session = Depends(get_db), owner=Depends(verify_owner),
+):
+    row = db.query(m.Outbound).filter(
+        m.Outbound.id == message_id, m.Outbound.channel.in_(("ios", "web")),
+        m.Outbound.state == "failed", m.Outbound.follow_up.is_(None),
+    ).with_for_update().first()
+    if not row:
+        raise HTTPException(409, "No outstanding push delivery")
+    ensure(bool(note.strip()))
+    row.follow_up = f"{get_current_time():%Y-%m-%d %H:%M} · Owner · {note.strip()}"
+    site_id = db.get(m.Notice, row.notice_id).site_config_id
+    log_activity(db, site_id, "Owner", "Follow-up", str(message_id), "Manual push follow-up")
+    db.commit()
+    return RedirectResponse("/owner/notifications#push-issues", 303)
 
 
 @router.post("/owner/notifications")
@@ -1172,6 +1202,7 @@ def business(
             open_count=db.query(m.Ticket).filter(m.Ticket.answer.is_(None)).count(),
             backup=last_backup(db.get_bind().url),
             backup_health=backup_health(db.get_bind().url),
+            expiration=expiration_status(db),
             retention=estimate(db)
             if request.query_params.get("retention") == "preview"
             else None,
@@ -1191,7 +1222,7 @@ def business(
                 )
                 for s in sites
             ),
-            queue=db.query(m.Outbound).filter_by(state="failed").count(),
+            queue=db.query(m.Outbound).filter_by(state="failed", follow_up=None).count(),
             push=db.query(m.Delivery).count(),
             apns=notifications.configured(),
             active=sum(bool(s.is_active) and not s.suspended for s in sites),

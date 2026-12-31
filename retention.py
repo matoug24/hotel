@@ -53,6 +53,8 @@ def estimate(db):
         for (url,) in db.query(model.image_url)
         if url
     }
+    referenced.update(Path(url).name for (url,) in db.query(m.SiteConfig.logo_url) if url)
+    referenced.update(f"{name}.{width}.webp" for name in list(referenced) for width in (480, 960))
     photos = 0
     try:
         for file in Path("static/uploads").iterdir():

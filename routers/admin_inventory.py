@@ -58,6 +58,7 @@ def get_hall_calendar(
         .filter(
             models.Booking.site_config_id == config.id,
             models.Booking.status.in_(["confirmed", "pending"]),
+            (models.Booking.status != "pending") | (models.Booking.hold_until > get_current_time()),
             models.Booking.check_in < z,
             models.Booking.check_out > a,
         )
@@ -121,6 +122,7 @@ def get_tape_chart(
         .filter(
             models.Booking.site_config_id == config.id,
             models.Booking.status.in_(["pending", "confirmed", "checked_in"]),
+            (models.Booking.status != "pending") | (models.Booking.hold_until > get_current_time()),
         )
         .order_by(models.Booking.check_in)
         .all()
@@ -253,7 +255,7 @@ async def add_room(
     if images:
         for img in images:
             if img.filename:
-                path = f"static/uploads/room_{new_room.id}_{uuid.uuid4().hex[:6]}.jpg"
+                path = f"static/uploads/room_{new_room.id}_{uuid.uuid4().hex}.jpg"
                 validate_and_save_image(img, path, "room")
                 db.add(models.RoomImage(room_id=new_room.id, image_url=f"/{path}"))
     log_activity(
@@ -635,7 +637,7 @@ async def edit_room_action(
     if new_images:
         for img in new_images:
             if img.filename:
-                path = f"static/uploads/room_{room.id}_{uuid.uuid4().hex[:6]}.jpg"
+                path = f"static/uploads/room_{room.id}_{uuid.uuid4().hex}.jpg"
                 validate_and_save_image(img, path, "room")
                 db.add(models.RoomImage(room_id=room.id, image_url=f"/{path}"))
     db.commit()

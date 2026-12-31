@@ -11,7 +11,7 @@ from core import process_expired_bookings
 from database import SessionLocal
 from dates import get_current_time
 from main import app
-from models import Booking, Delivery, Notice, SiteConfig
+from models import Booking, Delivery, Notice, SiteConfig, Outbound
 from notifications import dispatch_one, reminders
 
 API = "/mobile/v1"
@@ -278,9 +278,14 @@ class Launch(unittest.TestCase):
             self.assertTrue(dispatch_one(None))
             self.assertEqual(send.call_count, 1)
         with SessionLocal() as db:
-            job = db.query(Delivery).one()
-            self.assertEqual(job.attempts, 1)
-            job.due = get_current_time()
+            self.assertEqual(db.query(Delivery).count(), 0)
+            failure = db.query(Outbound).filter_by(notice_id=event["id"], channel="ios").one()
+            self.assertEqual((failure.state, failure.attempts), ("failed", 1))
+            self.assertFalse(dispatch_one(None))
+            # An independent queued job must still honor a later policy change.
+            from models import MobileSession
+            device = db.query(MobileSession).filter(MobileSession.device.is_not(None)).first()
+            db.add(Delivery(notice_id=event["id"], session_id=device.id, due=get_current_time()))
             db.commit()
         with SessionLocal() as db:
             listing = db.get(
@@ -305,6 +310,16 @@ class Launch(unittest.TestCase):
         self.assertEqual(c.post(path, json=b).status_code, 409)
         b = c.get(path).json()
         self.assertEqual(b["remaining"], "75.250")
+        correction = dict(b, correction_id=int(next(iter(b["correction_choices"]))),
+                          correction_amount="1", correction_reason="Clerical error")
+        self.assertEqual(c.post(path, json=correction).status_code, 200)
+        self.assertEqual(c.post(path, json=correction).status_code, 409)
+        b = c.get(path).json()
+        self.assertEqual(b["paid"], "24.000")
+        self.assertIn("Clerical error", b["corrections"][0])
+        b["paid"] = "25"
+        self.assertEqual(c.post(path, json=b).status_code, 200)
+        b = c.get(path).json()
         b.update(start=day(93), end=day(95))
         review = c.post(path, json=b).json()["review"]
         self.assertEqual(review["old"], ["100.250", "0.000", "75.250"])

@@ -44,6 +44,14 @@
 {% endif %}
 <button class="btn btn-primary mt-3">{{ tr("Save permissions","حفظ الصلاحيات") }}</button>
 </article></form>
+<article id="push-issues"><h2 class="h5">{{ tr("Staff push alerts awaiting follow-up","إشعارات الموظفين بانتظار المتابعة") }}</h2>
+{% for row,n in push_issues %}
+<form class="mb-3" method="post" action="/owner/notifications/{{ row.id }}/follow-up">{{ csrf_input(request) }}
+<p>#{{ n.site_config_id }} · {{ tr(*labels[n.kind]) }} · {{ tr(*channels[row.channel]) }} · {{ n.created.strftime('%Y-%m-%d %H:%M %Z') }} · {{ tr(*reasons.get(row.reason,reasons.unknown)) }}</p>
+<label>{{ tr("Manual follow-up outcome","نتيجة المتابعة اليدوية") }} <input name="note" maxlength="500" required class="form-control"></label>
+<button class="btn btn-outline-primary">{{ tr("Log follow-up","تسجيل المتابعة") }}</button></form>
+{% else %}<p>{{ tr("No outstanding push alerts","لا توجد إشعارات معلقة") }}</p>{% endfor %}
+</article>
 <article><h2 class="h5">{{ tr("Recent messages","أحدث الرسائل") }}</h2>
 <div class="table-responsive"><table class="table table-sm">
 <thead><tr><th>{{ tr("Date","التاريخ") }}</th><th>{{ tr("Listing","المنشأة") }}</th><th>{{ tr("Event","الحدث") }}</th><th>{{ tr("Channel","القناة") }}</th><th>{{ tr("Recipient","المستلم") }}</th><th>{{ tr("Status","الحالة") }}</th></tr></thead>

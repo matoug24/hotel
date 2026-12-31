@@ -14,7 +14,7 @@
     <h1 style="margin-top:24px">{{ tr('Reservations are paused','الحجوزات متوقفة مؤقتاً') if config else tr('Please check your request','تحقق من الطلب') }}</h1>
     <p role="alert">{{ message(detail) }}</p>
     <div class="actions"><button class="action" onclick="history.back()">{{ tr('Go back','رجوع') }}</button>
-    {% if config %}<a class="action" href="{{ public_path }}/manage">{{ tr("My booking","حجزي") }}</a>{% endif %}
+    {% if config or show_followup %}<a class="action" href="{{ public_path }}/manage">{{ tr("My booking","حجزي") }}</a>{% endif %}
     {% if not config %}<a href="{{ public_path or '/' }}">{{ tr('Home','الرئيسية') }}</a>{% endif %}</div>
   </div>
 </main>

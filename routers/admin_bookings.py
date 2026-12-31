@@ -1,3 +1,5 @@
+import hashlib
+import json
 import uuid
 from decimal import Decimal
 from typing import Optional
@@ -25,6 +27,7 @@ from dates import (
 from inventory import (
     OCCUPYING_STATUSES,
     calculate_price,
+    correction_choices,
     money,
     online_quote,
     payment_terms,
@@ -61,6 +64,7 @@ def new_booking_page(
                 "request": request,
                 "config": config,
                 "rooms": rooms,
+                "submission": uuid.uuid4().hex,
                 "user": context["user"],
             },
         )
@@ -78,6 +82,7 @@ def new_booking_page(
             "request": request,
             "config": config,
             "rooms": rooms,
+            "submission": uuid.uuid4().hex,
             "units": units,
             "user": context["user"],
         },
@@ -103,6 +108,7 @@ def edit_booking_page(
     if not booking:
         raise HTTPException(404)
 
+    choices = correction_choices(db, booking) if context["user"].role == "admin" else {}
     if config.site_type == "hall":
         rooms = (
             db.query(models.RoomType)
@@ -119,6 +125,7 @@ def edit_booking_page(
                 "config": config,
                 "user": context["user"],
                 "booking": booking,
+                "correction_choices": choices,
                 "rooms": rooms,
                 "balance": booking.total_price - booking.deposit_amount,
                 "session_type": session_type,
@@ -144,6 +151,7 @@ def edit_booking_page(
             "config": config,
             "user": context["user"],
             "booking": booking,
+            "correction_choices": choices,
             "rooms": rooms,
             "units": units,
             "balance": balance,
@@ -187,6 +195,7 @@ def reservation_details(
 @router.post("/{extension}/admin/new_booking")
 def new_booking_save(
     extension: str,
+    submission: str = Form(..., pattern="^[a-f0-9]{32}$"),
     guests_count: int = Form(..., ge=1, le=10000),
     guest_name: str = Form(..., max_length=120),
     guest_email: str = Form(""),
@@ -206,6 +215,20 @@ def new_booking_save(
     config = context["config"]
     if status not in {"pending", "confirmed"} or not guest_name.strip():
         raise HTTPException(400, "Invalid reservation")
+    # Serialize retries before checking availability, even for a sold-out room.
+    db.refresh(config, with_for_update=True)
+    key = f"staff:{config.id}:{context['user'].id}:{submission}"
+    fingerprint = hashlib.sha256(json.dumps([
+        guest_name, guest_email, guest_phone, guests_count, check_in, check_out,
+        booking_date, session_type, room_id, room_unit_id, status, str(deposit.normalize()), notes,
+    ]).encode()).hexdigest()
+    existing = db.query(models.Booking).filter_by(
+        site_config_id=config.id, request_key=key
+    ).first()
+    if existing:
+        if existing.terms.get("submission") != fingerprint:
+            raise HTTPException(409, "This form was already saved. Open a new booking. تم حفظ النموذج مسبقاً")
+        return RedirectResponse(f"/{extension}/admin/edit_booking/{existing.id}", 303)
     room, start, end = reservation_details(
         db, config, room_id, check_in, check_out, booking_date, session_type
     )
@@ -239,7 +262,9 @@ def new_booking_save(
         notes=notes,
         hold_until=expiry if status == "pending" else None,
     )
+    booking.request_key = key
     booking.terms = {
+        "submission": fingerprint,
         **payment_terms(config),
         "pricing": [price_record(db, room, start, end, [], False)],
     }
@@ -281,6 +306,9 @@ def edit_booking_save(
     refundable: Decimal | None = Form(None),
     fee_reason: str = Form("", max_length=500),
     refund_payment: Decimal | None = Form(None),
+    correction_id: int | None = Form(None),
+    correction_amount: Decimal | None = Form(None),
+    correction_reason: str = Form("", max_length=500),
     context: dict = Depends(verify_hotel_admin),
     db: Session = Depends(get_db),
 ):
@@ -305,6 +333,7 @@ def edit_booking_save(
         refundable,
         fee_reason,
         refund_payment,
+        correction_id, correction_amount, correction_reason,
     )
     if preview:
         return templates.TemplateResponse(
@@ -355,6 +384,7 @@ def save_changes(
     refundable=None,
     fee_reason="",
     refund_payment=None,
+    correction_id=None, correction_amount=None, correction_reason="",
 ):
     config = context["config"]
     db.refresh(config, with_for_update=True)
@@ -368,6 +398,34 @@ def save_changes(
         raise HTTPException(404)
     if booking.version != version:
         raise HTTPException(409, "Reservation changed. Reload before editing.")
+    if correction_id is not None or correction_amount is not None or correction_reason:
+        require_admin(context)
+        amount = correction_amount
+        reason = correction_reason.strip()
+        if (
+            refund_payment is not None or refundable is not None
+            or status != booking.status or status not in {"confirmed", "checked_in", "checked_out"}
+            or not reason or amount is None or not amount.is_finite()
+            or not 0 < amount <= Decimal(correction_choices(db, booking).get(correction_id, "0"))
+            or amount != money(amount, config.currency)
+        ):
+            raise HTTPException(400, "Select an unlinked payment, correction amount and guest-visible reason. اختر دفعة غير مرتبطة ومبلغ التصحيح والسبب للضيف")
+        revised = booking.deposit_amount - amount
+        validate_payment(context, status, revised, booking.total_price, booking)
+        entry = record_payment(db, booking, -amount, context)
+        entry.corrects_id, entry.correction_reason = correction_id, reason
+        booking.deposit_amount = revised
+        booking.terms = {
+            **booking.terms,
+            "corrections": [*booking.terms.get("corrections", []), dict(
+                payment=correction_id, amount=str(amount), reason=reason,
+                at=get_current_time().isoformat(),
+            )],
+        }
+        log_activity(db, config.id, context["user"].username, "Payment correction",
+                     booking.booking_code, f"Payment #{correction_id}, -{amount}: {reason}")
+        db.commit()
+        return
     if refund_payment is not None:
         require_admin(context)
         if (
@@ -418,6 +476,8 @@ def save_changes(
     now = get_current_time().replace(tzinfo=None)
     if not deposit.is_finite():
         raise HTTPException(400, "Invalid payment")
+    if deposit < booking.deposit_amount:
+        raise HTTPException(409, "Use payment correction to lower the amount received. استخدم تصحيح الدفعة لتخفيض المبلغ")
     if booking.status == "checked_out":
         require_admin(context)
         if moved or swap or not booking.deposit_amount < deposit <= booking.total_price:
@@ -496,7 +556,7 @@ def save_changes(
                         else "Stay length outside current limits. Ask an administrator to approve the move. مدة الإقامة خارج الحدود، اطلب موافقة المدير",
                     )
                 online = bool(
-                    booking.request_key
+                    (booking.request_key and not booking.request_key.startswith("staff:"))
                     or "services" in booking.terms
                     or "discount" in booking.terms
                 )
@@ -581,6 +641,16 @@ def save_changes(
             booking.check_in, booking.check_out = start, end
             booking.room_unit_id = unit_id
             booking.room_type_id = room.id
+        if status == "checked_in" and (booking.status != "checked_in" or moved or swap):
+            # The property lock above serializes arrivals and room moves on both clients.
+            occupied = db.query(models.Booking.id).filter(
+                models.Booking.site_config_id == config.id,
+                models.Booking.room_unit_id == booking.room_unit_id,
+                models.Booking.id != booking.id,
+                models.Booking.status == "checked_in",
+            ).first()
+            if occupied or not booking.room_unit_id:
+                raise HTTPException(409, "Check out the previous guest or assign a free room. سجّل مغادرة النزيل السابق أو اختر غرفة شاغرة")
         if status == "checked_in" and start.date() > now.date():
             raise HTTPException(
                 409,
@@ -658,7 +728,7 @@ def save_changes(
     if (guest_email and guest_email != booking.guest_email) or (
         guest_phone and guest_phone != booking.guest_phone
     ):
-        booking.terms = {**(booking.terms or {}), "updates": ""}
+        booking.terms = {**(booking.terms or {}), "updates": "", "recovery": ""}
     booking.guest_name, booking.guest_email, booking.guest_phone = (
         guest_name,
         guest_email or booking.guest_email,

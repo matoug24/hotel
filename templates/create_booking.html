@@ -4,6 +4,7 @@
     <div class="d-flex justify-content-between align-items-center mb-4"><h2>{{ tr("Create Booking", "إنشاء حجز") }}</h2><a href="/{{ config.extension }}/admin" class="btn btn-secondary">{{ tr("Back", "رجوع") }}</a></div>
     <div class="card shadow p-4">
         <form action="/{{ config.extension }}/admin/new_booking" method="post">{{ csrf_input(request) }}
+        <input type="hidden" name="submission" value="{{ submission }}">
         {% if booking %}<input type="hidden" name="version" value="{{ booking.version }}">
         {% if booking.status=="pending" %}<div class="alert alert-warning">{{ tr("Payment deadline", "مهلة الدفع بتوقيت طرابلس") }} <b>{{ deadline(booking) }}</b></div>{% endif %}
         <p>{{ booking.guests_count }} {{ tr("guests","ضيوف") }}</p>{% endif %}

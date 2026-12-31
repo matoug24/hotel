@@ -1,3 +1,15 @@
+{% for c in booking.terms.get('corrections',[]) %}<p>{{ tr("Payment correction","تصحيح الدفعة") }} #{{ c.payment }} · −{{ c.amount }} {{ config.currency }} · {{ c.reason }}</p>{% endfor %}
+{% if correction_choices and booking.status in ['confirmed','checked_in','checked_out'] %}
+<details class="card p-3 mb-3"><summary>{{ tr("Correct a payment entered too high","تصحيح دفعة مسجلة بأكثر من قيمتها") }}</summary>
+<form method="post" class="mt-3">{{ csrf_input(request) }}
+<input type="hidden" name="status" value="{{ booking.status }}"><input type="hidden" name="version" value="{{ booking.version }}"><input type="hidden" name="guest_name" value="{{ booking.guest_name }}">
+<label>{{ tr("Original payment and available amount","الدفعة الأصلية والمبلغ المتاح") }}
+<select name="correction_id" class="form-select" required><option value="">—</option>{% for id,amount in correction_choices.items() %}<option value="{{ id }}">#{{ id }} · {{ amount }} {{ config.currency }}</option>{% endfor %}</select></label>
+<label>{{ tr("Reduce recorded payment by","تخفيض الدفعة بمقدار") }}<input class="form-control" type="number" min="0.001" step="0.001" name="correction_amount" required></label>
+<label>{{ tr("Reason shown to the guest","سبب التصحيح الظاهر للضيف") }}<input class="form-control" name="correction_reason" maxlength="500" required></label>
+<p>{{ tr("Use only for entry errors. Record money returned separately as a refund.","لتصحيح أخطاء الإدخال فقط. سجّل المبالغ المعادة للضيف كاسترداد منفصل.") }}</p>
+<button class="btn btn-primary">{{ tr("Record correction","تسجيل التصحيح") }}</button></form></details>
+{% endif %}
 {% if booking.terms.pricing %}<details class="my-2"><summary>{{ tr("Pricing history","سجل الأسعار") }}</summary>{% for pricing in booking.terms.pricing|reverse %}<h6>{{ pricing.at[:16] }}</h6>{% include "rate_record.html" %}{% endfor %}</details>{% endif %}
 {% if booking.group_code %}<p>{{ tr("Group","المجموعة") }} · {{ booking.group_code }}</p>{% endif %}
 {% if booking.terms.settlements %}

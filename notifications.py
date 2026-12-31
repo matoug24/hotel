@@ -174,6 +174,10 @@ def updated(mapper, conn, b):
 def reminders():
     now = get_current_time()
     with SessionLocal() as db:
+        db.query(Outbound).filter(
+            Outbound.state == "sending", Outbound.due <= now
+        ).update({"state": "failed", "reason": "uncertain"}, synchronize_session=False)
+        db.commit()
         db.query(MobileSession).filter(MobileSession.expires <= now).delete(
             synchronize_session=False
         )
@@ -264,6 +268,8 @@ def web_send(session, notice):
             )
             return "sent" if 200 <= resp.status_code < 300 else "retry"
         except WebPushException as e:
+            if e.response is None:
+                return "uncertain"
             return (
                 "invalid"
                 if e.response is not None and e.response.status_code in (404, 410)
@@ -378,25 +384,48 @@ def dispatch_one(client):
                 or (booking.status == "pending" and booking.hold_until > now)
             )
         ):
+            # Claim durably before provider I/O. A crash can leave an uncertain
+            # attempt, never a queued job that a second worker will resend.
+            attempt = Outbound(
+                notice_id=notice.id, channel="web" if device.webpush else "ios",
+                recipient="admin", attempts=1, state="sending",
+                due=now + timedelta(minutes=2),
+            )
+            db.add(attempt)
+            db.delete(job)
+            db.flush()
+            attempt_id = attempt.id
+            db.expunge(device)
+            db.expunge(notice)
+            db.commit()
             try:
-                result = (
-                    web_send(device, notice)
-                    if device.webpush
-                    else send(client, device, notice)
-                )
+                result = web_send(device, notice) if device.webpush else send(client, device, notice)
             except Exception as exc:
-                logger.warning(
-                    "Could not send APNs notification (%s)", type(exc).__name__
-                )
-                result = "retry"
-        if result == "invalid":
-            db.query(MobileSession).filter_by(
-                id=device.id, device=device.device
-            ).update({"device": None}, synchronize_session=False)
-        if result == "retry" and job.attempts < 7:
-            job.attempts += 1
-            job.due = now + timedelta(seconds=10 * 2**job.attempts)
+                logger.warning("Push delivery unconfirmed (%s)", type(exc).__name__)
+                result = "uncertain"
+            attempt = db.query(Outbound).filter_by(
+                id=attempt_id, state="sending"
+            ).populate_existing().with_for_update().first()
+            if not attempt:
+                return True
+            if result == "invalid":
+                db.query(MobileSession).filter_by(
+                    id=device.id, device=device.device
+                ).update({"device": None}, synchronize_session=False)
+            if result == "sent":
+                attempt.state = "sent"
+                attempt.sent_at = get_current_time()
+            else:
+                attempt.state = "failed"
+                attempt.reason = {
+                    "uncertain": "uncertain", "skip": "offline", "invalid": "invalid"
+                }.get(result, "failed")
         else:
+            if notice.created <= now - timedelta(hours=1) and not obsolete(notice, booking, now):
+                db.add(Outbound(
+                    notice_id=notice.id, channel="web" if device.webpush else "ios",
+                    recipient="admin", state="failed", due=now, reason="timeout",
+                ))
             db.delete(job)
         db.commit()
         return True
@@ -530,6 +559,8 @@ def capacity(db, policy, site_id, now):
 
 
 REASONS = {
+    "uncertain": ("Delivery uncertain. Check manually before contacting staff.", "التسليم غير مؤكد. تحقق يدوياً قبل التواصل مع الموظف."),
+    "invalid": ("Device registration expired", "انتهى تسجيل الجهاز"),
     "outdated": ("Booking or deadline changed", "تغيّر الحجز أو الموعد"),
     "policy": ("Channel disabled", "القناة معطلة"),
     "offline": ("Provider unavailable", "مزود الخدمة غير متاح"),

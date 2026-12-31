@@ -14,6 +14,10 @@ struct Reservation: Codable, Identifiable {
     let options: [String]
     let refund_due, refund_paid, retained_fee: String?
     let can_settle: Bool?
+    let correction_choices: [String:String]?
+    let corrections: [String]?
+    var correction_id: Int?
+    var correction_amount, correction_reason: String?
     var refundable, fee_reason, refund_payment: String?
     var review_token, debt_reason: String?
     var name, phone, email, notes, start, end, slot, status, paid: String

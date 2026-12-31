@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 from core import limiter, process_expired_bookings, pwd_context
 from database import get_db
 from dates import get_current_time
-from inventory import minimum_payment, money
+from inventory import correction_choices, minimum_payment, money
 from localization import allowed_states
 from models import Booking, MobileSession, Notice, SiteConfig, User
 from notifications import LABELS, configured
@@ -50,6 +50,9 @@ class Change(BaseModel):
     refundable: Decimal | None = Field(None, ge=0, max_digits=16, decimal_places=3)
     refund_payment: Decimal | None = Field(None, gt=0, max_digits=16, decimal_places=3)
     fee_reason: str = Field("", max_length=500)
+    correction_id: int | None = None
+    correction_amount: Decimal | None = Field(None, gt=0, max_digits=16, decimal_places=3)
+    correction_reason: str = Field("", max_length=500)
     review_token: str = ""
     debt_reason: str = Field("", max_length=500)
     paid: Decimal = Field(ge=0, max_digits=16, decimal_places=3)
@@ -205,7 +208,7 @@ def dashboard(
     process_expired_bookings(db, site.id)
     today = get_current_time().date()
     base = scoped(db, user)
-    pending = base.filter(Booking.status == "pending")
+    pending = base.filter(Booking.status == "pending", Booking.hold_until > get_current_time())
     active = base.filter(Booking.status.in_(["checked_in", "confirmed"]))
     due = active.filter(
         or_(func.date(Booking.check_in) == today, func.date(Booking.check_out) == today)
@@ -313,6 +316,8 @@ def detail(booking_id: int, auth=Depends(authenticated), db: Session = Depends(g
     if not row:
         raise HTTPException(404)
     result = describe(row, user, session.locale)
+    result["correction_choices"] = correction_choices(db, row) if user.role == "admin" else {}
+    result["corrections"] = [f"-{c['amount']} · {c['reason']}" for c in row.terms.get("corrections", [])]
     result["requests"] = "\n".join(
         LABELS[a.kind][session.locale == "ar"] + (" · " + a.text if a.text else "")
         for a in row.actions
@@ -334,6 +339,9 @@ def change(
         refundable=data.refundable,
         fee_reason=data.fee_reason,
         refund_payment=data.refund_payment,
+        correction_id=data.correction_id,
+        correction_amount=data.correction_amount,
+        correction_reason=data.correction_reason,
         debt_reason=data.debt_reason,
         booking_id=booking_id,
         version=data.version,

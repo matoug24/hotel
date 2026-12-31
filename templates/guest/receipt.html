@@ -45,6 +45,7 @@
       {% endfor %}
       {% endif %}
       <div><dt>{{ tr('Applied to booking','المدفوع للحجز') if b.terms.settlements else tr('Received','المقبوض') }}</dt><dd>{{ b.deposit_amount }} {{ config.currency }}</dd></div>
+      {% for c in b.terms.get("corrections",[]) %}<div><dt>{{ tr("Payment correction","تصحيح الدفعة") }} · −{{ c.amount }} {{ config.currency }}</dt><dd>{{ c.reason }}</dd></div>{% endfor %}
       {% if b.balance_due is not none %}<div><dt>{{ tr('Balance','المتبقي') }}</dt><dd>{{ b.balance_due }} {{ config.currency }}</dd></div>{% endif %}
       {% for entry in b.terms.get("settlements",[]) if entry.fee|float>0 %}<div><dt>{{ tr("Fee reason","سبب الرسوم") }} · {{ entry.fee }} {{ config.currency }}</dt><dd>{{ entry.reason }}</dd></div>{% endfor %}
     </dl>

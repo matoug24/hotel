@@ -1,4 +1,3 @@
-import os
 import uuid
 from typing import List, Optional
 from urllib.parse import urlsplit
@@ -35,7 +34,7 @@ async def upload_hero(
     count = 0
     for img in images:
         if img.filename:
-            path = f"static/uploads/hero_{extension}_{uuid.uuid4().hex[:6]}.jpg"
+            path = f"static/uploads/hero_{extension}_{uuid.uuid4().hex}.jpg"
             validate_and_save_image(img, path, "hero")
             db.add(
                 models.HeroImage(
@@ -208,8 +207,9 @@ async def upload_logo(
     db: Session = Depends(get_db),
 ):
     require_admin(context)
-    file_path = f"static/uploads/{extension}_logo.png"
+    file_path = f"static/uploads/logo_{extension}_{uuid.uuid4().hex}.png"
     validate_and_save_image(logo, file_path, "logo")
+    context["config"].logo_url = "/" + file_path
     log_activity(
         db,
         context["config"].id,
@@ -225,11 +225,12 @@ async def upload_logo(
 
 
 @router.post("/{extension}/admin/delete_logo")
-def delete_logo(extension: str, context: dict = Depends(verify_hotel_admin)):
+def delete_logo(extension: str, context: dict = Depends(verify_hotel_admin), db: Session = Depends(get_db)):
     require_admin(context)
-    file_path = f"static/uploads/{extension}_logo.png"
-    if os.path.exists(file_path):
-        os.remove(file_path)
+    site = context["config"]
+    site.logo_url = ""  # Distinguish a deletion from an unmigrated legacy logo.
+    log_activity(db, site.id, context["user"].username, "Delete Logo", "Site Logo", "Logo removed")
+    db.commit()
     return RedirectResponse(
         f"/{extension}/admin?success=Logo+Deleted#hero", status_code=303
     )

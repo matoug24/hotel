@@ -9,6 +9,15 @@
 <article><b>{{ tr('Service status','حالة الخدمة') }}</b> · APNs {{ tr('configured','مهيأ') if apns else tr('not configured','غير مهيأ') }} · {{ push }} {{ tr('push jobs','إشعارات قيد الانتظار') }} · {{ queue }} {{ tr('failed messages','رسائل فاشلة') }}
 <p>{{ tr('All properties · all recorded reservations, payments and message failures','جميع المنشآت · كل الحجوزات والمدفوعات وإخفاقات الرسائل المسجلة') }} · {{ tr('Open tickets','التذاكر المفتوحة') }} {{ open_count }}</p>
 <p>{{ tr('Last successful backup','آخر نسخة احتياطية ناجحة') }} {{ backup.strftime('%Y-%m-%d %H:%M UTC') if backup else tr('Unknown','غير معروف') }}</p>
+<a href="/owner/notifications#push-issues">{{ tr("Review missed staff alerts","مراجعة إشعارات الموظفين الفائتة") }}</a>
+<p>{{ tr("Last successful hold cleanup","آخر تنظيف ناجح للحجوزات المؤقتة") }} · {{ expiration.last.strftime('%Y-%m-%d %H:%M %Z') if expiration.last else tr("Unknown","غير معروف") }}</p>
+{% if expiration.state != 'ok' or expiration.late %}
+<p role="alert" class="alert alert-warning">
+{% if expiration.state == 'failed' %}{{ tr("Hold cleanup failed.","فشل تنظيف الحجوزات المؤقتة.") }}
+{% elif expiration.state == 'stalled' %}{{ tr("No successful cleanup in the past ten minutes.","لم ينجح التنظيف خلال آخر عشر دقائق.") }}{% endif %}
+{{ tr("Overdue holds or missing payment deadlines","حجوزات مؤقتة متأخرة أو بدون مهلة دفع") }} · {{ expiration.late }}.
+{{ tr("Check the booking worker and database logs.","راجع خدمة الحجوزات وسجلات قاعدة البيانات.") }}</p>
+{% endif %}
 {% if backup_health in ['failed','overdue','unknown'] %}<p role="alert" class="alert alert-warning">
 {{ tr("Backup failed. Inspect the backup service.","فشل النسخ الاحتياطي. راجع خدمة النسخ.") if backup_health=='failed' else tr("No completed backup since the scheduled 03:15 run (server time).","لم يكتمل النسخ منذ موعد 03:15 بتوقيت الخادم.") if backup_health=='overdue' else tr("No verified backup record.","لا يوجد سجل نسخ احتياطي موثق.") }}</p>{% endif %}
 <a href="?retention=preview#retention">{{ tr("Preview three-month retention","معاينة الاحتفاظ لمدة ثلاثة أشهر") }}</a>

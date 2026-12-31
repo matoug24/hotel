@@ -27,7 +27,15 @@ class NotificationSettings(Base):
     settings = Column(JSON, nullable=False, server_default="{}")
 
 
+class ExpirationRun(Base):
+    __tablename__ = "expiration_run"
+    id = Column(Integer, primary_key=True)
+    succeeded = Column(DateTime(timezone=True))
+    failed = Column(DateTime(timezone=True))
+
+
 class SiteConfig(Base):
+    logo_url = Column(String)
     notification_policy = Column(JSON, nullable=False, server_default="{}")
     options = Column(JSON, nullable=False, server_default="{}")
     billing = Column(JSON, nullable=False, server_default="{}")
@@ -372,6 +380,8 @@ class GuestAction(Base):
 
 
 class Payment(Base):
+    corrects_id = Column(Integer, ForeignKey("payment_entries.id"), index=True)
+    correction_reason = Column(Text)
     __tablename__ = "payment_entries"
     id = Column(Integer, primary_key=True)
     site_id = Column(Integer, ForeignKey("site_config.id"), nullable=False, index=True)

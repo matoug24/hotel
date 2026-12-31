@@ -120,6 +120,102 @@ class Safeguards(unittest.TestCase):
         self.db.refresh(b)
         return response
 
+    def test_retry_staff_and_parallel_hall(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        data = dict(**self.fields(151), submission=uuid4().hex, status="confirmed", deposit="75")
+        path = "/azure/admin/new_booking"
+        with ThreadPoolExecutor(2) as pool:
+            codes = list(pool.map(lambda _: post(self.admin, path, **data).status_code, range(2)))
+        self.assertEqual(codes, [303, 303])
+        b = self.db.query(m.Booking).filter_by(guest_name=data["guest_name"]).one()
+        self.assertEqual(self.db.query(m.Payment).filter_by(booking_id=b.id).one().amount, 75)
+        self.assertEqual(post(self.admin, path, **{**data, "deposit": "65"}).status_code, 409)
+        self.assertEqual(self.hall.get(f"/orchid/admin/edit_booking/{b.id}").status_code, 404)
+        hall = self.db.query(m.SiteConfig).filter_by(extension="orchid").one()
+        room = next(r for r in hall.rooms if r.session_type == "Morning")
+        room.is_active = True
+        room.price_per_night = 250
+        self.db.commit()
+        def create(n):
+            return post(self.hall, "/orchid/admin/new_booking", booking_date=day(151),
+                        session_type="Morning", guest_name=f"Concurrent {n}",
+                        guests_count=1, status="pending").status_code
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(create, range(2))), [303, 409])
+
+    def test_occupied_early_and_overdue(self):
+        from unittest.mock import patch
+
+        pair = [self.reserve(n) for n in (154, 155)]
+        self.assertEqual(pair[0].room_unit_id, pair[1].room_unit_id)
+        for row in pair:
+            self.assertEqual(self.change(row, status="confirmed", deposit=100).status_code, 303)
+        with patch("routers.admin_bookings.get_current_time", return_value=get_current_time()+timedelta(days=154)):
+            self.assertEqual(self.change(pair[0], status="checked_in").status_code, 303)
+        for hour in (10, 15):
+            moment = (get_current_time()+timedelta(days=155)).replace(hour=hour)
+            with patch("routers.admin_bookings.get_current_time", return_value=moment):
+                self.assertEqual(self.change(pair[1], status="checked_in").status_code, 409)
+                self.assertEqual(self.change(pair[1], self.staff, status="checked_in").status_code, 409)
+        with patch("routers.admin_bookings.get_current_time", return_value=moment):
+            self.assertEqual(self.change(pair[0], status="checked_out").status_code, 303)
+            self.assertEqual(self.change(pair[1], status="checked_in").status_code, 303)
+            self.assertEqual(self.change(pair[1], status="checked_out").status_code, 303)
+
+    def test_interrupted_staff_payment_retry(self):
+        from unittest.mock import patch
+
+        data = dict(**self.fields(162), submission=uuid4().hex, status="confirmed", deposit=75)
+        path = "/azure/admin/new_booking"
+        # Simulate failure after flush but before commit. The same request can be retried.
+        with patch("routers.admin_bookings.log_activity", side_effect=RuntimeError("Interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "Interrupted"):
+                post(self.admin, path, **data)
+        self.assertFalse(self.db.query(m.Booking).filter_by(guest_name=data["guest_name"]).first())
+        self.assertEqual(post(self.admin, path, **data).status_code, 303)
+        b = self.db.query(m.Booking).filter_by(guest_name=data["guest_name"]).one()
+        self.assertEqual(self.db.query(m.Payment).filter_by(booking_id=b.id).one().amount, 75)
+
+    def test_midnight_and_financial_correction(self):
+        from datetime import datetime, timezone
+        from routers.operations import report
+        from dates import payment_cutoff
+
+        b = self.reserve(166)
+        self.assertEqual(self.change(b, status="confirmed", deposit=85).status_code, 303)
+        original = self.db.query(m.Payment).filter_by(booking_id=b.id).one()
+        self.assertEqual(self.change(b, correction_id=original.id, correction_amount=15,
+                                     correction_reason="Receipt corrected").status_code, 303)
+        adjustment = self.db.query(m.Payment).filter_by(corrects_id=original.id).one()
+        midnight = LIBYA_TZ.localize(datetime(2020, 1, 1))
+        self.assertEqual(payment_cutoff(self.site, datetime(2020, 1, 1)), midnight)
+        original.created = midnight.astimezone(timezone.utc) - timedelta(seconds=1)
+        adjustment.created = midnight.astimezone(timezone.utc)
+        self.db.commit()
+        today = midnight.date()
+        yesterday = today - timedelta(days=1)
+        self.assertEqual(report(self.db, self.site, yesterday, yesterday)["net"], 85)
+        current = report(self.db, self.site, today, today)
+        self.assertEqual((current["corrections"], current["refunds"], current["net"]), (15, 0, -15))
+
+    def test_payment_correction(self):
+        b = self.reserve(157)
+        self.assertEqual(self.change(b, status="confirmed", deposit=90).status_code, 303)
+        payment = self.db.query(m.Payment).filter_by(booking_id=b.id).one()
+        self.assertEqual(self.change(b, deposit=60).status_code, 409)
+        args = dict(correction_id=payment.id, correction_amount="30")
+        self.assertEqual(self.change(b, **args).status_code, 400)
+        args["correction_reason"] = "Bank statement verified"
+        self.assertEqual(self.change(b, self.staff, **args).status_code, 403)
+        args["version"] = b.version
+        self.assertEqual(self.change(b, **args).status_code, 303)
+        self.assertEqual(self.change(b, **args).status_code, 409)
+        correction = self.db.query(m.Payment).filter_by(corrects_id=payment.id).one()
+        self.assertEqual((correction.amount, b.deposit_amount, b.refund_paid), (-30, 60, 0))
+        self.assertIn(args["correction_reason"], self.c.get(self.receipt).text)
+        self.assertIn(args["correction_reason"], self.admin.get(f"/azure/admin/edit_booking/{b.id}").text)
+
     def test_arrival_and_debt(self):
         b = self.reserve(12)
         self.assertEqual(

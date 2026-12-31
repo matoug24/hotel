@@ -272,3 +272,19 @@ def zero_offer(db, site, offers):
                         for mode in modes
                     ):
                         return room, day
+
+
+def correction_choices(db, booking):
+    """Unlinked receipts with an uncorrected balance."""
+    entries = db.query(models.Payment).filter_by(
+        site_id=booking.site_config_id, booking_id=booking.id
+    ).order_by(models.Payment.id).all()
+    linked = {a.payment_id for a in booking.actions if a.payment_id}
+    remaining = {}
+    for entry in entries:
+        if entry.amount > 0 and entry.id not in linked:
+            remaining[entry.id] = entry.amount
+        elif entry.corrects_id in remaining:
+            remaining[entry.corrects_id] += entry.amount
+    return {k: str(min(v, booking.deposit_amount)) for k, v in remaining.items()
+            if v > 0 and booking.deposit_amount > 0}

@@ -21,6 +21,8 @@ def client():
 
 
 def post(c, path, **data):
+    if path.endswith("/admin/new_booking"):
+        data.setdefault("submission", uuid4().hex)
     if path.endswith("/book/confirm") and "quote_token" not in data:
         fields = {
             k: data[k]
@@ -407,7 +409,16 @@ class Pilot(unittest.TestCase):
     def test_idempotency_and_duration(self):
         c, data = self.guest(50)
         self.assertEqual(post(c, "/oasis/book/confirm", **data).status_code, 200)
-        self.assertEqual(post(c, "/oasis/book/confirm", **data).status_code, 409)
+        retry = post(c, "/oasis/book/confirm", **data)
+        self.assertEqual(retry.status_code, 200)
+        with SessionLocal() as db:
+            booking = db.query(Booking).filter_by(request_key=data["request_key"]).one()
+            self.assertIn(booking.booking_code, retry.text)
+        other = client()
+        other.get("/oasis")
+        self.assertEqual(post(other, "/oasis/book/confirm", **data).status_code, 409)
+        changed = {**data, "guest_name": "Another guest"}
+        self.assertEqual(post(c, "/oasis/book/confirm", **changed).status_code, 409)
 
         def change_setting(hours):
             r = post(

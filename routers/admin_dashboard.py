@@ -77,7 +77,7 @@ def hotel_admin(
         )
 
         requests_q = (
-            base_q.filter(models.Booking.status == "pending")
+            base_q.filter(models.Booking.status == "pending", models.Booking.hold_until > get_current_time())
             .order_by(models.Booking.created_at.desc())
             .all()
         )
@@ -161,7 +161,7 @@ def hotel_admin(
         func.date(models.Booking.check_out) == tomorrow,
         models.Booking.status.in_(["confirmed", "checked_in", "checked_out"]),
     ).all()
-    pending_count = base_q.filter(models.Booking.status == "pending").count()
+    pending_count = base_q.filter(models.Booking.status == "pending", models.Booking.hold_until > get_current_time()).count()
 
     upcoming = (
         base_q.filter(
@@ -174,7 +174,7 @@ def hotel_admin(
     )
 
     requests_q = (
-        base_q.filter(models.Booking.status == "pending")
+        base_q.filter(models.Booking.status == "pending", models.Booking.hold_until > get_current_time())
         .order_by(models.Booking.created_at.desc())
         .limit(500)
         .all()
@@ -332,7 +332,8 @@ def daily_work(
         raise HTTPException(400, "Invalid date")
     B = models.Booking
     base = db.query(B).filter_by(site_config_id=site.id)
-    active = B.status.in_(("pending", "confirmed", "checked_in"))
+    holds = (B.status == "pending") & (B.hold_until > get_current_time())
+    active = B.status.in_(("confirmed", "checked_in")) | holds
     arrival = func.date(B.check_in) == target
     departure = func.date(B.check_out) == target
     overdue = (B.status == "checked_in") & (B.check_out < now)
@@ -341,7 +342,7 @@ def daily_work(
     )
     choices = {
         "today": active & (arrival | departure | overdue),
-        "holds": B.status == "pending",
+        "holds": holds,
         "upcoming": active & (B.check_out >= now),
         "overdue": overdue,
         "inhouse": B.status == "checked_in",

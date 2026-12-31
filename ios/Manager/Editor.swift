@@ -8,6 +8,9 @@ struct Editor: View {
     @State private var busy = false
     @State private var confirm = false
     @State private var review: MoveReview?
+    @State private var correctionID = ""
+    @State private var correctionAmount = ""
+    @State private var correctionReason = ""
     @State private var refundable = ""
     @State private var feeReason = ""
     @State private var returned = ""
@@ -59,10 +62,14 @@ struct Editor: View {
         }
     }
 
-    private func save(_ token: String? = nil, repayment: Bool = false) {
-        var changed = repayment ? original : item
-        changed.paid = repayment || cancelling ? original.paid : paid
-        if repayment {
+    private func save(_ token: String? = nil, repayment: Bool = false, correcting: Bool = false) {
+        var changed = repayment || correcting ? original : item
+        changed.paid = repayment || cancelling || correcting ? original.paid : paid
+        if correcting {
+            changed.correction_id = Int(correctionID)
+            changed.correction_amount = normalized(correctionAmount)
+            changed.correction_reason = correctionReason
+        } else if repayment {
             changed.refund_payment = normalized(returned)
         } else if cancelling || token != nil {
             changed.refundable = refundable.isEmpty ? nil : normalized(refundable)
@@ -148,6 +155,25 @@ struct Editor: View {
                         TextField(desk.t("Reason if balance remains", "سبب المغادرة برصيد مستحق"), text: $reason)
                     }
                 }.disabled(closed)
+                if let history = original.corrections, !history.isEmpty {
+                    Section(desk.t("Payment corrections", "تصحيحات الدفع")) {
+                        ForEach(history.indices, id: \.self) { i in Text(history[i]) }
+                    }
+                }
+                if let options = original.correction_choices, !options.isEmpty, original.can_settle == true {
+                    Section(desk.t("Correct a payment entry", "تصحيح دفعة مسجلة")) {
+                        Picker(desk.t("Original payment", "الدفعة الأصلية"), selection: $correctionID) {
+                            Text("—").tag("")
+                            ForEach(options.keys.sorted(), id: \.self) { key in
+                                Text("#" + key + " · " + (options[key] ?? "")).tag(key)
+                            }
+                        }
+                        TextField(desk.t("Reduce recorded payment by", "تخفيض الدفعة بمقدار"), text: $correctionAmount).keyboardType(.decimalPad)
+                        TextField(desk.t("Reason shown to guest", "السبب الظاهر للضيف"), text: $correctionReason)
+                        Button(desk.t("Record correction only", "تسجيل التصحيح فقط")) { save(correcting: true) }
+                            .disabled(busy || correctionID.isEmpty || correctionAmount.isEmpty || correctionReason.isEmpty)
+                    }
+                }
                 if cancelling && !closed && original.can_settle == true && (Double(original.paid) ?? 0) > 0 {
                     settlement(original.paid)
                 }

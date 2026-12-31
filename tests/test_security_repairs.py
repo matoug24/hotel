@@ -159,6 +159,18 @@ with patch.object(engine.dialect, 'connect', side_effect=Exception(os.environ['D
         anyio.run(run)
         self.assertEqual(completed, ["sync", "async"])
 
+    def test_interrupted_image_write_keeps_previous(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "logo.png"
+            path.write_bytes(b"previous")
+            def interrupted(file, destination, kind):
+                Path(destination).write_bytes(b"partial")
+                raise OSError("Interrupted encoder")
+            with patch("core._encode_image", side_effect=interrupted), self.assertRaises(OSError):
+                core.validate_and_save_image(None, str(path), "logo")
+            self.assertEqual(path.read_bytes(), b"previous")
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_guest_media(self):
         with tempfile.TemporaryDirectory() as tmp:
             for target in ("hero", "room", "proof"):
