@@ -55,7 +55,7 @@ async def cancel_expired_bookings_task():
             await asyncio.to_thread(expire_pending)
 
         except Exception as e:
-            print(f"Background Task Error: {e}")
+            print(f"Background Task Error: {type(e).__name__}")
 
 
 # --- LIFESPAN MANAGER ---

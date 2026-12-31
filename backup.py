@@ -13,8 +13,15 @@ import psycopg2
 from sqlalchemy.engine import make_url
 
 
+def parse_target(url):
+    try:
+        return make_url(url)
+    except Exception:
+        raise ValueError("Invalid database connection settings") from None
+
+
 def run_pg(url, program, *args):
-    target = make_url(url)
+    target = parse_target(url)
     if target.get_backend_name() != "postgresql" or not target.database:
         raise ValueError("Expected a named PostgreSQL database")
     pg_bin = os.getenv("PG_BIN")
@@ -31,7 +38,10 @@ def run_pg(url, program, *args):
     }
     if target.query.get("sslmode"):
         env["PGSSLMODE"] = target.query["sslmode"]
-    subprocess.run([binary, *map(str, args)], env=env, check=True)
+    try:
+        subprocess.run([binary, *map(str, args)], env=env, check=True, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError:
+        raise RuntimeError(f"{program} failed. Check database settings and permissions.") from None
 
 
 def digest(path):
@@ -48,7 +58,7 @@ def contents(root):
 
 
 def status_path(url):
-    db = make_url(url)
+    db = parse_target(url)
     key = hashlib.sha256(str((db.host, db.port, db.database)).encode()).hexdigest()[:20]
     return (
         Path(
@@ -142,7 +152,7 @@ def restore(url, name, source, uploads):
     if (
         not name
         or name in ("postgres", "template0", "template1")
-        or make_url(url).database != name
+        or parse_target(url).database != name
     ):
         raise ValueError("Provide the exact name of a separate empty database")
     if uploads.exists() or uploads.resolve().is_relative_to(source):
@@ -151,7 +161,10 @@ def restore(url, name, source, uploads):
         (source / "manifest.json").read_text(encoding="utf-8")
     ):
         raise ValueError("Backup check failed")
-    conn = psycopg2.connect(url)
+    try:
+        conn = psycopg2.connect(url)
+    except psycopg2.Error:
+        raise RuntimeError("Restore database connection failed") from None
     try:
         with conn.cursor() as cur:
             cur.execute(

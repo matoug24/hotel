@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 import models
 import presentation
+from credential_config import validate_signing
 from database import get_db
 from dates import get_current_time
 
@@ -41,10 +42,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
 
 if not OWNER_HASH:
     raise RuntimeError("OWNER_HASH must be set")
-if os.getenv("APP_ENV") == "production" and (
-    not SECRET_KEY or len(SECRET_KEY) < 32 or not OWNER_HASH.startswith("$argon2")
-):
-    raise RuntimeError("Configure a strong SECRET_KEY and Argon2 OWNER_HASH")
+validate_signing(SECRET_KEY, OWNER_HASH)
 if not SECRET_KEY:
     raise RuntimeError("SECRET_KEY must be set")
 

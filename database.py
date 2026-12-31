@@ -8,23 +8,27 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 # Load environment variables from .env file
 load_dotenv()
 
-from sqlalchemy.engine import URL
+from credential_config import database_url, production
 
-SQLALCHEMY_DATABASE_URL = os.getenv("DATABASE_URL") or URL.create(
-    "postgresql",
-    username=os.getenv("db_username"),
-    password=os.getenv("db_password"),
-    host=os.getenv("DB_HOST", "localhost"),
-    port=int(os.getenv("DB_PORT", "5432")),
-    database=os.getenv("db"),
-).render_as_string(hide_password=False)
-if SQLALCHEMY_DATABASE_URL.startswith("postgres://"):
-    SQLALCHEMY_DATABASE_URL = SQLALCHEMY_DATABASE_URL.replace(
-        "postgres://", "postgresql://", 1
+SQLALCHEMY_DATABASE_URL = database_url()
+try:
+    engine = create_engine(
+        SQLALCHEMY_DATABASE_URL, pool_pre_ping=True, hide_parameters=True
     )
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, pool_pre_ping=True, hide_parameters=True
-)
+except Exception:
+    raise RuntimeError("Invalid database configuration") from None
+
+if production():
+    from sqlalchemy import event
+
+    @event.listens_for(engine, "do_connect")
+    def connect_without_sensitive_details(dialect, conn_rec, cargs, cparams):
+        try:
+            return dialect.connect(*cargs, **cparams)
+        except Exception:
+            raise RuntimeError("Database connection failed") from None
+
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 Base = declarative_base()
