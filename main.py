@@ -35,7 +35,17 @@ from core import (
 )
 from database import SessionLocal, get_db
 from localization import context as locale_context
-from routers import admin, android, api, mobile, operations, owner, public, security
+from routers import (
+    admin,
+    android,
+    api,
+    mobile,
+    operations,
+    owner,
+    pilot,
+    public,
+    security,
+)
 
 os.makedirs("static/uploads", exist_ok=True)
 os.makedirs("static/css", exist_ok=True)
@@ -139,7 +149,10 @@ async def form_error(request, exc):
         )
     branding = getattr(request.state, "listing_brand", {})
     return templates.TemplateResponse(
-        request=request, name="error.html", context={"detail": detail, **branding}, status_code=code
+        request=request,
+        name="error.html",
+        context={"detail": detail, **branding},
+        status_code=code,
     )
 
 
@@ -148,6 +161,7 @@ app.include_router(domains.router)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 app.include_router(mobile.router)
+app.include_router(pilot.router)
 app.include_router(owner.router)
 app.include_router(operations.router)
 app.include_router(android.router)

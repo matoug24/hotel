@@ -73,6 +73,48 @@ sudo journalctl -u libyanbooking -u caddy -n 50 --no-pager
 df -h /
 ```
 
-The installer is for first setup. Pulling code into ~/hotel does not update the running copy in /srv/libyanbooking. For future releases, back up first and follow the [deployment notes](../DEPLOY.md). Retire the stopped test instance only after checking the new server.
+The installer is for first setup. Retire the stopped test instance only after checking the new server.
+
+## 5. Update an existing installation
+
+Use the Ubuntu account and paths from this guide. When the scripts first land on GitHub, or when deployment tooling changes, refresh just the three scripts. This avoids checking out changes to historically tracked uploads in an older clone.
+
+```bash
+cd ~/hotel
+git fetch --no-tags origin refs/heads/main
+git restore --source=FETCH_HEAD --worktree -- deploy/update.sh deploy/rollback.sh deploy/release.sh
+```
+
+This replaces local edits to these three files. The checkout may show them as modified or untracked. The updater exports the fetched commit directly and leaves the rest of the checkout alone.
+
+After the intended release passes CI and the [release checks](../DEPLOY.md), schedule a maintenance window. Confirm free disk space, an independent restore test and off-server backups. Review changes to Caddy, credentials and environment variables separately. From any directory on the EC2 host, run:
+
+```bash
+bash ~/hotel/deploy/update.sh
+```
+
+This deploys the current GitHub main branch, including any commits pushed since your review. Append the approved full 40-character commit ID to abort if main has moved. A private repository may prompt for Git credentials. Keep the SSH session open.
+
+The script prepares a new environment while the site runs, pauses the timer and application, takes a fresh backup, checks its manifest and PostgreSQL archive listing, runs migrations and checks the schema. It switches application files and systemd units, carries the current uploads forward, starts the service and checks local and public health. Visitors may see a temporary 502 during downtime. The application can accept writes as soon as it starts. Verify owner login, property routing, images, bookings and balances. A public-only failure leaves the locally healthy release running.
+
+## 6. Roll back one release
+
+```bash
+bash ~/hotel/deploy/rollback.sh
+```
+
+Rollback works offline from GitHub. It takes a new backup, switches to the previous local code, environment and units, and preserves current uploads, configuration and database records. Another rollback switches back. It requires the same Alembic revision. Confirm that new data and configuration are compatible with the old code. Neither script restores or downgrades a database.
+
+If local startup fails without a migration, the script attempts to switch back automatically. If migration starts and the deployment fails, the application and backup timer may remain stopped. Inspect the journal and recovery record before proceeding:
+
+```bash
+sudo journalctl -u libyanbooking -u libyanbooking-backup.service -n 80 --no-pager
+sudo cat /srv/libyanbooking-history/pending
+sudo ls -la /srv/libyanbooking-history
+```
+
+The pending ID identifies a private directory with the prior configuration, units, revision, schema, backup path when available and previous application if moved. A pending marker blocks further deployments. Follow the [recovery procedure](../DEPLOY.md) and reconcile intervening writes. Confirm the live code, database, uploads, units, revision and rollback pointer agree before clearing a pending marker and re-enabling the timer.
+
+History, failed staging directories, backups and environments in /srv/libyanbooking-envs are retained. Monitor disk usage and protect history as sensitive data. Preserve the environments referenced by both the live and rollback applications.
 
 AWS references include [launching an instance](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/EC2_GetStarted.html), [security groups](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/security-group-rules-reference.html) and [Elastic IP association](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/working-with-eips.html).

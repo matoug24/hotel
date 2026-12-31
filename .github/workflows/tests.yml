@@ -32,7 +32,9 @@ jobs:
         with:
           node-version: '22'
       - run: docker run --rm --network none -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile > /dev/null
-      - run: bash -n deploy/ec2.sh
+      - run: |
+          for script in deploy/*.sh; do bash -n "$script"; done
+          bash tests/ec2_release.sh
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pip check
       - run: python tests/run.py

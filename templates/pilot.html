@@ -1,0 +1,113 @@
+{% extends 'base_admin.html' %}
+{% block content %}
+{% set site=r.site %}{% set c=r.current %}{% set check=c.actual or {} %}
+{% macro common(kind) %}{{ csrf_input(request) }}<input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="day" value="{{ day }}"><input type="hidden" name="period" value="{{ period }}">{% endmacro %}
+{% macro qty(key,en,ar,step=1) %}<label>{{ tr(en,ar) }}<input class="form-control" type="number" required min="0" step="{{ step }}" name="{{ key }}" value="{{ check.get(key,'') }}"></label>{% endmacro %}
+{% set action='/owner/pilot/'~site.id %}
+{% set labels=[('request','Holds','حجوزات مؤقتة'),('confirmed','Paid confirmations','تأكيدات مدفوعة'),('expired','Expired','منتهية'),('cancelled','Cancelled','ملغاة')] %}
+{% set topics=[('question','Question','سؤال'),('call','Support call','اتصال دعم'),('booking','Booking difficulty','صعوبة الحجز'),('feedback','Feedback','ملاحظة'),('incident','Incident','حادث')] %}
+{% set kinds=dict(expired=tr('Expired hold','انتهاء مهلة'),proof=tr('Unmatched proof','إثبات قيد المراجعة'),request=tr('Guest request','طلب ضيف'),alert=tr('Failed alert','فشل التنبيه'),case=tr('Support','الدعم')) %}
+<link rel="stylesheet" href="/static/css/pilot-review.css">
+<main class="pilot container py-4">
+<header><a href="/owner">← {{ tr('Owner','المالك') }}</a>
+<div class="d-flex flex-wrap align-items-center gap-3 my-3"><h1>{{ tr('Pilot rehearsal','محاكاة التشغيل') }}</h1><span class="badge text-bg-warning">{{ tr('Synthetic data only','بيانات تجريبية فقط') }}</span></div>
+<p>{{ tr('Tripoli time','توقيت طرابلس') }} · <bdi>{{ first }} — {{ last }}</bdi> · {{ tr('No live messages or rollout','لا رسائل فعلية ولا إطلاق') }}</p>
+<nav>{% for n in [7,14] %}<a class="btn {{ 'btn-dark' if period==n else 'btn-outline-dark' }}" href="?site={{ site.id }}&period={{ n }}">{{ tr('Day','اليوم') }} {{ n }}</a>{% endfor %} <button class="btn btn-outline-dark" onclick="window.print()">{{ tr('Print report','طباعة التقرير') }}</button></nav></header>
+<div class="pair">
+{% for x in reports %}<article class="{{ 'selected' if x.site.id==site.id }}">
+<h2><a href="?site={{ x.site.id }}&period={{ period }}&day={{ day }}#daily">{{ copy_for(x.site,'hotel_name') }}</a></h2>
+<p>{{ tr('Admin','المدير') }} {{ roster[x.site.id][0] }} · {{ tr('Backup','البديل') }} {{ roster[x.site.id][1] }} · <bdi>{{ roster[x.site.id][2] }}</bdi></p>
+<dl>
+<div><dt>{{ tr('Enquiries logged','الاستفسارات المسجلة') }}</dt><dd>{{ x.enquiries }}</dd></div>
+{% for k,en,ar in labels %}<div><dt>{{ tr(en,ar) }}</dt><dd>{{ x.totals[k] }}</dd></div>{% endfor %}
+<div><dt>{{ tr('Units held','الوحدات المحجوزة مؤقتاً') }}</dt><dd>{{ x.units }}</dd></div>
+<div><dt>{{ tr('Days unchecked','أيام بلا مراجعة') }}</dt><dd>{{ x.missing }}</dd></div>
+<div><dt>{{ tr('Awaiting follow-up','بانتظار المتابعة') }}</dt><dd>{{ x.unresolved }}</dd></div>
+<div><dt>{{ tr('Support cases','حالات الدعم') }}</dt><dd>{{ x.cases|length }}</dd></div>
+<div><dt>{{ tr('Reported minutes to resolution','الدقائق المسجلة للحل') }}</dt><dd>{{ x.minutes }}</dd></div>
+</dl>
+<p>{% for k,en,ar in topics %}{{ tr(en,ar) }} {{ x.categories[k] }}{{ ' · ' if not loop.last }}{% endfor %}</p>
+<strong>{% if x.critical %}{{ tr('Pause and investigate','أوقف المبيعات وحقق') }}{% elif not x.site.is_active or x.site.suspended %}{{ tr('Paused · owner review','متوقف · مراجعة المالك') }}{% elif x.missing or x.unresolved or x.open_requests or x.financial %}{{ tr('Resolve open checks before expansion','أكمل المراجعات قبل التوسع') }}{% else %}{{ tr('Ready for owner review','جاهز لمراجعة المالك') }}{% endif %}</strong>
+</article>{% endfor %}</div>
+<p>{{ tr('Counts use the date of each event. A group counts once per event type per day. Units count separately. Open work and balances reflect current status, including earlier unresolved items.','العد حسب يوم الحدث. تُحسب المجموعة مرة لكل نوع حدث يومياً والوحدات منفصلة. تعرض المهام والأرصدة الحالة الحالية بما فيها الأعمال السابقة المفتوحة.') }}</p>
+<section id="daily"><h2>{{ copy_for(site,'hotel_name') }} · {{ tr('Daily checks','المراجعة اليومية') }}</h2>
+<div class="table-responsive"><table class="table table-hover"><thead><tr><th>{{ tr('Date','التاريخ') }}</th><th>{{ tr('Enquiries','استفسارات') }}</th>{% for k,en,ar in labels %}<th>{{ tr(en,ar) }}</th>{% endfor %}<th>{{ tr('Units held','الوحدات') }}</th><th>{{ tr('Ledger net','صافي السجل') }}</th><th>{{ tr('Difference','الفرق') }}</th><th>{{ tr('Refund difference','فرق المسترد') }}</th><th>{{ tr('Inventory','المخزون') }}</th></tr></thead>
+<tbody>{% for d in r.days %}<tr class="{{ 'table-primary' if d.day==day }}"><td><a href="?site={{ site.id }}&period={{ period }}&day={{ d.day }}#daily">{{ d.day }}</a></td><td>{{ d.actual.enquiries if d.actual else '—' }}</td>{% for k,en,ar in labels %}<td>{{ d.counts[k] }}</td>{% endfor %}<td>{{ d.units }}</td><td>{{ d.net }}</td><td class="{{ 'text-danger fw-bold' if d.delta }}">{{ d.delta if d.actual else '—' }}</td><td class="{{ 'text-danger fw-bold' if d.reversal_delta }}">{{ d.reversal_delta if d.actual else '—' }}</td><td>{{ tr('Conflict' ,'تعارض') if d.schedule.problems or d.mismatch else ('✓' if d.actual else '—') }}</td></tr>{% endfor %}</tbody></table></div>
+<h3>{{ day }} · {{ site.currency }}</h3>
+<div class="pair"><div><h3>{{ tr('Physical availability','السعة المتاحة') }}</h3>
+{% for name,a,z,n in c.schedule.slots %}<p>{{ name }} · <bdi>{{ a.strftime('%H:%M') }} – {{ z.strftime('%H:%M') }}{{ ' +1' if a.date()!=z.date() }}</bdi> · <b>{{ n }}</b></p>{% endfor %}
+<small>{{ tr('Before sales deadlines and stay limits. Shared units and alternative sessions cannot be added together.','قبل قيود المهلة والمدة. لا تجمع سعة الفترات البديلة والوحدات المشتركة.') }}</small>
+{% for b in c.schedule.blocks %}<p>{{ tr('Maintenance','الصيانة') }} · {{ b.room.name }} · {{ b.reason }}</p>{% endfor %}
+{% for issue in c.schedule.problems %}<p class="alert alert-danger">{{ tr('Check assignment','راجع التخصيص') }} · {{ issue }}</p>{% endfor %}
+<details><summary>{{ tr('Commitments overlapping this date','التزامات تتداخل مع اليوم') }} · {{ c.schedule.rows|length }}</summary>
+{% for b in c.schedule.rows %}<p>{{ b.booking_code }} · {{ b.room.name }} · {{ b.assigned_unit.label if b.assigned_unit }} · {{ b.check_in }} — {{ b.check_out }}</p>{% endfor %}</details>
+</div><div><h3>{{ tr('Payments and adjustments','الدفعات والتسويات') }}</h3>
+{% for p in c.ledger %}<p>{{ p.reference }} · {{ p.amount }} {{ p.currency }}</p>{% else %}<p>{{ tr('No entries on this date','لا قيود في هذا اليوم') }}</p>{% endfor %}
+<p>{{ tr('Open proofs','إثباتات مفتوحة') }} · {{ r.proofs }}</p>
+{% for b in r.financial %}<p>{{ b.booking_code }} · {{ tr('Refund due','المسترد المتبقي') }} {{ b.refund_due }} · {{ tr('Retained fee','الرسوم المحتجزة') }} {{ b.retained_fee }}{% if b.status=='checked_out' %} · {{ tr('Debt','الدين') }} {{ b.balance_due }}{% endif %}</p>{% endfor %}</div></div>
+<form action="{{ action }}" method="post">{{ common('day') }}
+<h3>{{ tr('Compare with operator records','المقارنة مع سجلات المنشأة') }}</h3>
+<div class="fields">{{ qty('enquiries','Enquiries','الاستفسارات') }}{{ qty('records','Overlapping units or sessions','الوحدات أو الفترات المتداخلة') }}{{ qty('cash','Cash received','المقبوض نقداً','0.001') }}{{ qty('transfer','Transfers received','الحوالات المستلمة','0.001') }}{{ qty('returned','Refunds and reversals','المبالغ المستردة والتسويات','0.001') }}</div>
+<label><input type="checkbox" name="disputed" {{ 'checked' if check.get('disputed') }}> {{ tr('Assignment differs from operator records','التخصيص يختلف عن سجلات المنشأة') }}</label>
+<label>{{ tr('Review note' ,'ملاحظة المراجعة') }}<input name="note" class="form-control" maxlength="500" value="{{ check.get('note','') }}"></label>
+<button class="btn btn-primary">{{ tr('Save daily check','حفظ المراجعة') }}</button></form>
+</section>
+<section><h2>{{ tr('Seven days after this report','الأيام السبعة بعد التقرير') }}</h2>
+{% for when,s in r.future %}<details><summary>{{ when }} · {{ s.rows|length }} {{ tr('commitments','التزامات') }} · {{ s.blocks|length }} {{ tr('maintenance blocks','حجب صيانة') }}{% if s.problems %} · {{ tr('Conflict','تعارض') }}{% endif %}</summary>
+{% for name,a,z,n in s.slots %}<p>{{ name }} · <bdi>{{ a.strftime('%H:%M') }} – {{ z.strftime('%H:%M') }}{{ ' +1' if a.date()!=z.date() }}</bdi> · {{ n }}</p>{% endfor %}
+{% for b in s.rows %}<p>{{ b.booking_code }} · {{ b.room.name }} · {{ b.assigned_unit.label if b.assigned_unit }}</p>{% endfor %}
+{% for issue in s.problems %}<p class="alert alert-danger">{{ issue }}</p>{% endfor %}</details>{% endfor %}</section>
+<section><h2>{{ tr('Follow-up and support' ,'المتابعة والدعم') }}</h2>
+<p>{{ tr('Record manual follow-up here. Booking requests and proofs still require a separate decision in Operations.','سجل المتابعة اليدوية هنا. تبقى الطلبات وإثباتات الدفع بحاجة إلى قرار منفصل في العمليات.') }}</p>
+{% for ref,(kind,subject,opened,result) in r.queue.items() %}
+<article><strong>{{ kinds[kind] }} · {{ opened }} · {{ subject }}</strong>
+{% if result %}<p>{{ result.data.actor }} · {{ result.day }} · {{ result.data.note }} · {{ result.data.minutes }} {{ tr('min','دقيقة') }}</p>
+{% elif opened<=day %}<form method="post" action="{{ action }}">{{ common('follow') }}<input type="hidden" name="ref" value="{{ ref }}">
+<label>{{ tr('Outcome','النتيجة') }}<input name="note" class="form-control" required maxlength="500"></label>
+<label>{{ tr('Minutes to resolution','دقائق حتى الحل') }}<input type="number" name="minutes" class="form-control" required min="0" max="100000"></label>
+<button class="btn btn-outline-primary">{{ tr('Record follow-up','تسجيل المتابعة') }}</button></form>
+{% else %}<p>{{ tr('Select a date on or after this event.','اختر تاريخ الحدث أو يوماً لاحقاً.') }}</p>{% endif %}</article>
+{% else %}<p>{{ tr('No follow-up items','لا مهام متابعة') }}</p>{% endfor %}
+<form method="post" action="{{ action }}">{{ common('case') }}
+<label>{{ tr('Category','التصنيف') }}<select class="form-select" name="topic">{% for k,en,ar in topics %}<option value="{{ k }}">{{ tr(en,ar) }}</option>{% endfor %}</select></label>
+<label>{{ tr('Issue or feedback','المشكلة أو الملاحظة') }}<input required name="note" class="form-control" maxlength="500"></label>
+<button class="btn btn-dark">{{ tr('Log case','إضافة حالة') }}</button></form>
+{% if not site.is_active and not site.suspended and day==today %}
+<form action="{{ action }}" method="post">{{ common('reopen') }}<label>{{ tr('Evidence for reopening','مبرر إعادة الفتح') }}<input class="form-control" name="note" required maxlength="500"></label><button class="btn btn-warning">{{ tr('Approve reopening in rehearsal','الموافقة على إعادة الفتح التجريبي') }}</button></form>{% endif %}
+<details><summary>{{ tr('Review history','سجل المراجعات') }}</summary>{% for item in r.history|reverse %}<p>{{ item.day }} · {{ item.kind }} · {{ item.data.actor }} · {{ item.data.get('topic','') }} {{ item.data.note }}</p>{% endfor %}</details>
+</section>
+<section><h2>{{ tr('Commercial review','المراجعة التجارية') }} · {{ copy_for(site,'hotel_name') }}</h2>
+<p>{{ tr('Estimate only. Enter active work time separately from elapsed time to resolution. Figures stay on this page and never change subscriptions.','تقدير فقط. أدخل وقت العمل الفعلي منفصلاً عن مدة انتظار الحل. تبقى الأرقام في هذه الصفحة ولا تغيّر الاشتراكات.') }}</p>
+<div id="cost-review" data-days="{{ period }}" data-currency="{{ site.currency }}">
+<div class="fields">
+{% for k,en,ar in [('labor','Support hours in report period','ساعات الدعم خلال الفترة'),('setup','One-time onboarding hours','ساعات التهيئة لمرة واحدة'),('rate','Cost per hour','تكلفة الساعة'),('other','Other monthly costs','تكاليف شهرية أخرى'),('margin','Target gross margin (%)','هامش الربح المستهدف (%)')] %}
+<label>{{ tr(en,ar) }}<input class="form-control" type="number" min="0" step="0.001" {{ 'max=99.999' if k=='margin' }} required data-key="{{ k }}"></label>
+{% endfor %}</div>
+<dl>{% for k,en,ar in [('monthly','Projected hours per 30 days','الساعات المتوقعة خلال ٣٠ يوماً'),('onboard','Onboarding cost','تكلفة التهيئة'),('cost','Monthly cost','التكلفة الشهرية'),('price','Proposed monthly price','السعر الشهري المقترح')] %}
+<div><dt>{{ tr(en,ar) }}</dt><dd><output data-result="{{ k }}">—</output></dd></div>{% endfor %}</dl>
+</div></section>
+<script>
+(()=>{
+ const root=document.getElementById('cost-review');
+ const inputs=Array.from(root.querySelectorAll('[data-key]'));
+ const outputs=root.querySelectorAll('[data-result]');
+ function estimate(){
+   if(inputs.some(input=>!input.validity.valid)){
+     outputs.forEach(out=>out.value='—');
+     return;
+   }
+   const [labor,setup,rate,other,margin]=inputs.map(input=>input.valueAsNumber);
+   const monthly=labor*30/Number(root.dataset.days);
+   const cost=monthly*rate+other;
+   const values={monthly,onboard:setup*rate,cost,price:cost/(1-margin/100)};
+   outputs.forEach(out=>{
+     const key=out.dataset.result;
+     out.value=key==='monthly'?values[key].toFixed(2):values[key].toFixed(root.dataset.currency==='LYD'?3:2)+' '+root.dataset.currency;
+   });
+ }
+ root.addEventListener('input',estimate);
+ estimate();
+})();
+</script>
+</main>
+{% endblock %}

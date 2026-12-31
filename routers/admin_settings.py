@@ -3,7 +3,7 @@ import uuid
 from typing import List, Optional
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -79,6 +79,7 @@ def delete_hero(
 
 @router.post("/{extension}/admin/update_site")
 def update_site(
+    request: Request,
     extension: str,
     english_name: str = Form(""),
     listing_language: Optional[str] = Form(None),
@@ -163,6 +164,27 @@ def update_site(
     config.booking_expiration_hours = booking_expiration_hours
     config.max_booking_days = max_booking_days
     config.max_rooms_per_booking = max_rooms_per_booking
+    cohort = getattr(request.app.state, "pilot", None)
+    if cohort and config.id in cohort["sites"]:
+        if not config.is_active and is_active is not None:
+            raise HTTPException(
+                409,
+                "Owner approval required to reopen. يتطلب إعادة الفتح موافقة المالك",
+            )
+        if config.is_active and is_active is None:
+            from routers.pilot import Entry, get_current_time
+
+            db.add(
+                Entry(
+                    site=config.id,
+                    day=get_current_time().date(),
+                    kind="pause",
+                    data={
+                        "actor": context["user"].username,
+                        "note": "Sales paused / إيقاف المبيعات",
+                    },
+                )
+            )
     config.is_active = is_active is not None
     log_activity(
         db,

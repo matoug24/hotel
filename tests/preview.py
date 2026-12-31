@@ -61,6 +61,47 @@ def verify():
                     ("/" if slug == "owner" else "/" + slug) + "?lang=" + lang
                 )
                 assert response.status_code == 200 and f'lang="{lang}"' in response.text
+                if "--pilot" in sys.argv and slug in ("oasis", "garden"):
+                    from decimal import Decimal
+
+                    name = {
+                        "garden": ("قاعة الحديقة", "Garden Hall"),
+                        "oasis": ("منتجع الواحة", "Oasis Resort"),
+                    }[slug][lang == "en"]
+                    assert name in response.text
+                    assert (
+                        "راجع الإدارة قبل الإلغاء."
+                        if lang == "ar"
+                        else "Check with the desk before cancelling."
+                    ) in response.text
+                    with SessionLocal() as check_db:
+                        listing = (
+                            check_db.query(m.SiteConfig).filter_by(extension=slug).one()
+                        )
+                        room = next(
+                            r for r in listing.rooms if r.price_per_night in (450, 500)
+                        )
+                        when = now.date() + timedelta(days=9)
+                        hall = slug == "garden"
+                        fields = dict(
+                            room_id=room.id,
+                            check_in=str(when) + ("T09:00:00" if hall else ""),
+                            check_out=str(when) + "T14:00:00"
+                            if hall
+                            else str(when + timedelta(days=1)),
+                            services="1",
+                            csrf_token=c.cookies["csrf_token"],
+                        )
+                        quote = c.post(f"/{slug}/api/calculate_price", data=fields)
+                        quote.raise_for_status()
+                        data = quote.json()
+                        assert Decimal(data["total"]) == (460 if hall else 415)
+                        assert Decimal(data["required"]) == (92 if hall else 83)
+                        assert Decimal(data["extras"]) == 10 and data["deadline"]
+                        assert (
+                            listing.options["instructions_en"]
+                            and listing.options["instructions"]
+                        )
             login = "/owner_login" if slug == "owner" else f"/{slug}/login"
             page = c.get(login)
             page.raise_for_status()
@@ -79,6 +120,15 @@ def verify():
             page.raise_for_status()
             if slug == "owner":
                 assert c.get("/owner/business").status_code == 200
+                if "--pilot" in sys.argv:
+                    for lang in ("en", "ar"):
+                        for period in (7, 14):
+                            assert (
+                                c.get(
+                                    f"/owner/pilot?period={period}&lang={lang}"
+                                ).status_code
+                                == 200
+                            )
             else:
                 assert c.get(expect + "/desk").status_code == 200
                 assert c.get(expect + "/api/requests").status_code == 200
@@ -263,6 +313,10 @@ with (
                     ("الفترة المسائية", "Evening venue", 850, 250, 1),
                 ],
             )
+            if "--pilot" in sys.argv:
+                from pilot_fixture import prepare
+
+                prepare(app, db, now)
             db.add(m.Inquiry(property_name="Demo Hotel", phone="0000000000"))
             db.commit()
         server = uvicorn.Server(

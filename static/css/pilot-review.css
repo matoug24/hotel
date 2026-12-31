@@ -1,0 +1,17 @@
+.pilot{--ink:#123a3c;--line:#c8d9d8;color:var(--ink);max-width:1180px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pilot header{background:#edf6f3;border-radius:18px;padding:1.5rem}
+.pilot h1,.pilot h2,.pilot h3{font-weight:700;line-height:1.35}
+.pilot h1{font-size:clamp(1.6rem,4vw,2.4rem)}
+.pilot h2{font-size:1.38rem}.pilot h3{font-size:1.1rem}
+.pilot a:not(.btn){color:#085b67}
+.pilot .pair,.pilot .fields,.pilot dl{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));margin-block:1rem}
+.pilot .fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));width:100%}
+.pilot dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:.45rem 1rem}
+.pilot dl>div{display:flex;align-items:center;gap:.5rem;justify-content:space-between;border-bottom:1px solid var(--line)}
+.pilot dt{font-weight:500;font-size:.91rem}.pilot dd{margin:0;font-size:1.18rem;font-weight:700}
+.pilot section,.pilot article{padding:clamp(.75rem,2vw,1.4rem);margin-block:1rem;border:1px solid var(--line);border-radius:14px;background:white;min-width:0}
+.pilot .pair article{margin:0}.pilot .selected{border-top:5px solid #007b70}
+.pilot form{display:flex;gap:.85rem;align-items:flex-end;flex-wrap:wrap;margin-block:1rem}
+.pilot form h3{width:100%}.pilot label{flex:1 1 12rem;min-width:0}
+.pilot th,.pilot td{white-space:nowrap}.pilot summary{font-weight:600}
+@media print{.pilot form,.pilot nav,.pilot header a{display:none}.pilot table{font-size:9pt}.pilot th{white-space:normal}.pilot article{break-inside:avoid}.pilot .table-responsive{overflow:visible}}
