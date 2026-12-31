@@ -550,6 +550,7 @@ def edit_room_page(
         raise HTTPException(404)
     current_labels = ", ".join([u.label for u in room.units])
     return templates.TemplateResponse(
+        request,
         "edit_room.html",
         {
             "request": request,

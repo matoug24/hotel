@@ -99,6 +99,7 @@ def hotel_admin(
         )
 
         return templates.TemplateResponse(
+            request,
             "admin_hall.html",
             {
                 "platform": PLATFORM,
@@ -268,6 +269,7 @@ def hotel_admin(
     occupancy_rate = int((occupied / total_capacity * 100) if total_capacity > 0 else 0)
 
     return templates.TemplateResponse(
+        request,
         "admin.html",
         {
             "platform": PLATFORM,

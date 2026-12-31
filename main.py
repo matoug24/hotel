@@ -172,13 +172,14 @@ app.include_router(admin.router)
 
 @app.get("/")
 async def root(request: Request):
-    return templates.TemplateResponse("landing.html", {"request": request})
+    return templates.TemplateResponse(request, "landing.html", {"request": request})
 
 
 # Login Routes
 @app.get("/owner_login")
 def owner_login_page(request: Request):
     return templates.TemplateResponse(
+        request,
         "login.html",
         {
             "request": request,
@@ -195,6 +196,7 @@ def owner_login_page(request: Request):
 def hotel_login_page(request: Request, extension: str, db: Session = Depends(get_db)):
     config = get_config(extension, db)
     return templates.TemplateResponse(
+        request,
         "login.html",
         {
             "request": request,

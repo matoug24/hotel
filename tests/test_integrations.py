@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import tempfile
@@ -42,6 +43,44 @@ class Integration(unittest.TestCase):
         self.assertFalse(domains.check_dns("venue.example", "wrong"))
         with patch("domains.PUBLIC_IPV4", "192.0.2.4"):
             self.assertFalse(domains.check_dns("venue.example", "proof"))
+
+    @patch("requests.Session.send")
+    def test_web_push_request(self, send):
+        def encode(data):
+            return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+        def public(key):
+            return encode(key.public_key().public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+            ))
+
+        sender = ec.generate_private_key(ec.SECP256R1())
+        recipient = ec.generate_private_key(ec.SECP256R1())
+        endpoint = "https://push.example.invalid/subscription"
+        session = SimpleNamespace(locale="en", webpush={
+            "endpoint": endpoint,
+            "keys": {"p256dh": public(recipient), "auth": encode(os.urandom(16))},
+        })
+        send.return_value.status_code = 201
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sender.pem"
+            path.write_bytes(sender.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            ))
+            with patch.dict(
+                os.environ, DISABLE_OUTBOUND="0", WEB_PUSH_KEY_FILE=str(path),
+                WEB_PUSH_PUBLIC_KEY=public(sender), WEB_PUSH_CONTACT="mailto:ops@example.invalid",
+            ):
+                result = notifications.web_send(session, SimpleNamespace(kind="proof", booking_id=7))
+        self.assertEqual(result, "sent")
+        send.assert_called_once()
+        request = send.call_args.args[0]
+        self.assertEqual(request.url, endpoint)
+        self.assertFalse(send.call_args.kwargs["allow_redirects"])
+        self.assertEqual(request.headers["Content-Encoding"], "aes128gcm")
+        self.assertTrue(request.headers["Authorization"].startswith("vapid "))
+        self.assertTrue(request.body)
 
     @patch.object(notifications, "_auth", None)
     def test_signed_apns_request(self):

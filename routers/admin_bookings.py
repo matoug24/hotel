@@ -55,6 +55,7 @@ def new_booking_page(
 
     if config.site_type == "hall":
         return templates.TemplateResponse(
+            request,
             "create_booking_hall.html",
             {
                 "request": request,
@@ -71,6 +72,7 @@ def new_booking_page(
         .all()
     )
     return templates.TemplateResponse(
+        request,
         "create_booking.html",
         {
             "request": request,
@@ -110,6 +112,7 @@ def edit_booking_page(
         # Determine session for pre-fill
         session_type = booking.room.session_type
         return templates.TemplateResponse(
+            request,
             "edit_booking_hall.html",
             {
                 "request": request,
@@ -134,6 +137,7 @@ def edit_booking_page(
     )
     balance = booking.total_price - booking.deposit_amount
     return templates.TemplateResponse(
+        request,
         "edit_booking.html",
         {
             "request": request,

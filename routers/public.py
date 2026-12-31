@@ -106,6 +106,7 @@ def hotel_home(request: Request, extension: str, db: Session = Depends(get_db)):
 
     active_rooms = [r for r in config.rooms if r.is_active]
     return templates.TemplateResponse(
+        request,
         "index1.html",
         {
             "request": request,

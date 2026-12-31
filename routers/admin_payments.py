@@ -72,6 +72,7 @@ def generate_invoice(
     total = booking.total_price
     bal = booking.balance_due
     return templates.TemplateResponse(
+        request,
         "invoice.html",
         {
             "request": request,

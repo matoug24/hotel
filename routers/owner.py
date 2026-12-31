@@ -30,6 +30,7 @@ def owner_dashboard(
     configs = db.query(models.SiteConfig).all()
     msg = request.query_params.get("success")
     return templates.TemplateResponse(
+        request,
         "owner.html",
         {
             "request": request,
