@@ -1,0 +1,23 @@
+{% if photos %}
+<dialog id="gallery" aria-label="{{ tr('Photo gallery','معرض الصور') }}">
+  <div class="gallery-tools">
+    <button data-grid>{{ tr('All photos','كل الصور') }}</button>
+    <button data-zoom hidden>{{ tr('Zoom','تكبير') }} ±</button>
+    <form method="dialog"><button>{{ tr('Close','إغلاق') }} ×</button></form>
+  </div>
+  <div class="masonry">
+  {% for img in photos %}
+    {% set meta=photo_info.get(img.id|string,{}) if page_kind=='home' and img in hero_images else design.get('room_photos',{}).get(img.id|string,{}) %}
+    {% set caption=website.localized(meta,'caption',lang) %}
+    <button data-photo="{{ loop.index0 }}" data-full="{{ img.image_url }}" data-caption="{{ caption }}">
+      <img loading="lazy" src="{{ img.image_url }}" srcset="{{ website.variants(img.image_url) }}" sizes="(max-width:640px) 45vw, 320px" alt="{{ caption or name ~ ' · ' ~ loop.index }}">
+      {% if caption %}<span>{{ caption }}</span>{% endif %}
+    </button>
+  {% endfor %}
+  </div>
+  <div class="lightbox" hidden>
+    <div class="zoom-area"><img alt=""></div>
+    <div class="pager" dir="ltr"><button data-shift="-1" aria-label="{{ tr('Previous','السابق') }}">‹</button><span aria-live="polite"></span><button data-shift="1" aria-label="{{ tr('Next','التالي') }}">›</button></div>
+  </div>
+</dialog>
+{% endif %}

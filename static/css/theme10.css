@@ -1,0 +1,32 @@
+/* Studio — cobalt typography and a compact booking desk */
+:root {--paper:#f5f4f0; --ink:#161719; --deep:#15171e; --accent:#2546ce; --radius:0px; --display:Arial,Tahoma,sans-serif; --weight:800}
+.identity,.heading a {color:var(--accent)}
+header {border-bottom:2px solid}
+.opening {width:var(--width); margin:34px auto 0; display:grid}
+.cover {display:contents}
+.scenery {position:relative; z-index:0; height:clamp(250px,34vw,540px)}
+.intro {width:100%; padding:32px 0; order:-1}
+.intro h1 {font-size:clamp(3rem,7vw,8rem); color:var(--accent)}
+:lang(en):is(h1,h2,h3,.identity) {letter-spacing:-.055em}
+#search {width:100%; background:var(--deep); color:white; box-shadow:none}
+#search :is(input,select) {color:var(--ink)}
+.listings {gap:2px; border:2px solid var(--ink); background:var(--ink)}
+.listings>div {background:var(--paper); padding:24px; grid-column:1/-1}
+.content-card {border:2px solid; box-shadow:6px 6px var(--brand)}
+@media(min-width:1051px) {
+  .opening {grid-template-columns:340px minmax(0,1fr)}
+  .intro {grid-column:1/-1; display:grid; grid-template-columns:1fr 32%; align-items:center; gap:12px 32px}
+  .intro h1 {grid-row:span 2; margin:0}
+  .intro p,.actions {margin:0}
+  .kicker {grid-column:1/-1}
+  .intro .action {display:none}
+  #search {grid-area:2/1; margin:0; display:flex; flex-direction:column; justify-content:center}
+  #search form {display:grid; grid-template-columns:minmax(0,1fr)}
+  .scenery {height:auto; min-height:440px}
+  .scenery img {position:absolute}
+  .listings {grid-template-columns:100%}
+  article {display:grid; grid-template-columns:32% 1fr}
+  .photo {aspect-ratio:auto; height:100%}
+  .listing {display:grid;grid-template-columns:1fr 32%; gap:6px 24px; align-content:center}
+  .listing .offer {grid-area:1/2/4/3; border:none; margin:0; align-content:center; padding:0; flex-direction:column; justify-content:center}
+}

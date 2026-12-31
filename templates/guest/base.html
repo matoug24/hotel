@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ direction }}">
+{% set hall = config.site_type == 'hall' %}
+{% set home = public_path or '/' %}
+{% set name = copy_for(config,'hotel_name') %}
+{% set address = copy_for(config,'address') %}
+{% set opts = config.options or {} %}
+{% set policies = [('extras',tr('Services and packages','الخدمات والباقات')),('cancellation',tr('Cancellation and refunds','الإلغاء والاسترجاع')),('faq',tr('Frequently asked questions','أسئلة شائعة'))] %}
+{% set has_policies = opts.faq or opts.cancellation or opts.extras or opts.faq_en or opts.cancellation_en or opts.extras_en %}
+{% set rooms_title = tr('Venues','القاعات') if hall else tr('Rooms','الغرف') %}
+{% set design=opts.get('website',{}) %}
+{% set hidden=design.get('hidden',[]) %}
+{% set cta=website.localized(design,'cta',lang) or tr('Book now','احجز الآن') %}
+{% set photo_info=design.get('photos',{}) %}
+{% set sections=website.sections(config) %}
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% include 'guest/metadata.html' %}
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap{{ '.rtl' if lang=='ar' else '' }}.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css">
+  <link rel="stylesheet" href="/static/css/guest.css">
+  <link rel="stylesheet" href="/static/css/theme{{ config.theme_id }}.css">
+  <link rel="stylesheet" href="/static/css/experience.css">
+  <script defer src="/static/guest.js"></script>
+  {% if not preview %}<script defer src="/static/dates.js"></script>{% endif %}
+  <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<link rel="stylesheet" href="/static/css/usability.css">
+</head>
+<body {% if preview %}data-preview{% endif %} class="design-{{ config.theme_id }} {{ 'success' if page_kind=='receipt' else page_kind }} logo-{{ design.get('logo','start') }}" {% if design.primary %}data-brand{% endif %} data-today="{{ local_today }}" data-root="{{ public_path }}" data-day-use="{{ 1 if opts.day_use else 0 }}" data-minimum="{{ opts.minimum or 1 }}" data-maximum="{{ config.max_booking_days or 10 }}" style="{{ website.styles(opts,lang) }}">
+{% if preview %}<div class="notice">{{ tr("Design preview · changes have not been published","معاينة التصميم · لم يتم النشر") }}</div>{% endif %}
+{% if opts.get('banner_'+lang) %}<div class="notice">{{ opts.get('banner_'+lang) }}</div>{% endif %}
+<header>
+  <div class="wrap mast">
+    <a class="identity" href="{{ home }}">
+      {% if logo_url %}<img src="{{ logo_url }}" alt="">{% else %}
+      <svg width="36" height="40" viewBox="0 0 36 40" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 37V18a16 16 0 0 1 32 0v19ZM7 37V18a11 11 0 0 1 22 0v19M12 37V18a6 6 0 0 1 12 0v19M18 17v20"/></svg>
+      {% endif %}{{ name }}
+    </a>
+    <nav id="links">
+      {% if 'rooms' not in hidden %}<a href="{{ home }}#rooms">{{ rooms_title }}</a>{% endif %}
+      {% if 'info' not in hidden and (copy_for(config,'about_description') or copy_for(config,'rules') or copy_for(config,'amenities_list')) %}<a href="{{ home }}#info">{{ tr('About','عن المكان') }}</a>{% endif %}
+      {% if has_policies and 'policies' not in hidden %}<a href="#policies">{{ tr('Services & policies','الخدمات والسياسات') }}</a>{% endif %}
+      {% if 'contact' not in hidden and (config.contact_phone or config.contact_email or opts.wa or config.map_url) %}<a href="{{ home }}#contact">{{ tr('Contact us','تواصل معنا') }}</a>{% endif %}
+    </nav>
+    {% include "language.html" %}
+    <a class="lookup" href="{{ public_path }}/manage">{{ tr("My booking","حجزي") }}</a>
+    <button class="menu" aria-controls="links" aria-expanded="false" aria-label="{{ tr('Menu','القائمة') }}">☰</button>
+  </div>
+</header>
+<main id="main">
+{% if page_kind in ['results','booking','receipt','space'] %}
+<ol class="steps wrap">{% for k,label in [('home',tr('Dates','الموعد')),('results',rooms_title),('booking',tr('Guest details','بيانات الضيف')),('receipt',tr('Reservation','الحجز'))] %}
+<li {% if k==page_kind or (k=='results' and page_kind=='space') %}aria-current="step"{% endif %}><span>{{ loop.index }}</span> {% if k=='home' and page_kind!='receipt' %}<a data-search-back href="{{ home }}#search">{{ label }}</a>{% else %}{{ label }}{% endif %}</li>
+{% endfor %}</ol>{% endif %}
+{% block content %}{% endblock %}</main>
+{% if page_kind!='home' and 'policies' not in hidden %}{% include 'guest/policies.html' %}{% endif %}
+{% if opts.wa and 'contact' not in hidden %}
+<a class="chat" id="whatsapp" data-message="{{ tr('Hello, I would like to ask about','مرحباً، أود الاستفسار عن') }} {{ name }}" data-space="{{ copy_for(room,'name') if room else '' }}" href="https://wa.me/{{ opts.wa }}" target="_blank" rel="noopener" aria-label="WhatsApp"><i class="bi bi-whatsapp"></i> WhatsApp</a>
+{% endif %}
+{% if page_kind in ['home','space','results'] %}<a class="action mobile-book" href="{{ home if page_kind=='results' else '' }}#search">{{ cta }}</a>{% endif %}
+<footer>
+  <div class="wrap foot">
+    <div><h2>{{ name }}</h2>{% if 'location' not in hidden %}{{ address or '' }}{% endif %}</div>
+    <div>{% if 'contact' not in hidden %}
+      {% if config.contact_phone %}<a href="tel:{{ config.contact_phone }}" dir="ltr">{{ config.contact_phone }}</a>{% endif %}
+      {% if config.contact_email %}<a href="mailto:{{ config.contact_email }}">{{ config.contact_email }}</a>{% endif %}
+      {% if opts.wa %}<a href="https://wa.me/{{ opts.wa }}">WhatsApp</a>{% endif %}
+      {% if config.map_url and config.map_url.startswith('https://') %}<a href="{{ config.map_url }}" target="_blank" rel="noopener">{{ tr('Directions','الاتجاهات') }} ↗</a>{% endif %}
+    {% endif %}</div>
+    <div>
+      {% if 'contact' not in hidden %}{% for network in ['facebook','instagram','youtube'] if config[network] and config[network]!='#' %}<a href="{{ config[network] }}">{{ network|capitalize }}</a>{% endfor %}{% endif %}
+      <a href="{{ staff_login }}">{{ tr('Staff login','دخول المشرف') }}</a>
+      {% if not (config.billing.get('white_label') and opts.hide_brand) %}<a href="https://libyanbooking.com">LibyanBooking</a>{% endif %}
+    </div>
+  </div>
+</footer>
+</body>
+</html>

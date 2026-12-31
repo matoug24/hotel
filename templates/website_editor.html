@@ -1,0 +1,111 @@
+{% set design=opts.get('website',{}) %}
+{% set sections=website.sections(config) %}
+{% macro move() %}<button type="button" class="btn btn-light" data-move="-1" aria-label="{{ tr('Move up','للأعلى') }}">↑</button>
+<button type="button" class="btn btn-light" data-move="1" aria-label="{{ tr('Move down','للأسفل') }}">↓</button>{% endmacro %}
+{% macro pair(key,labels,data,limit=600) %}
+<div class="fields">
+{% for l in ('ar','en') %}<label>{{ labels[loop.revindex0] }}<textarea name="{{ key }}_{{ l }}" dir="{{ 'rtl' if l=='ar' else 'ltr' }}" class="form-control" maxlength="{{ limit }}">{{ data.get(key.split(':')[-1]+'_'+l,'') }}</textarea></label>{% endfor %}
+</div>
+{% endmacro %}
+<link rel="stylesheet" href="/static/css/editor.css">
+<article>
+<form method="post" action="{{ root }}/design" id="editor">{{ token() }}
+<details><summary>{{ tr("Optional setup checklist","قائمة إعداد اختيارية") }}</summary>
+{% for ok,en,ar in [(config.images,'Property photos','صور المنشأة'),(config.address,'Address','العنوان'),(config.about_description and (config.english or {}).get('about_description'),'Description in both languages','وصف باللغتين'),(opts.instructions and opts.instructions_en,'Payment instructions in both languages','تعليمات الدفع باللغتين')] %}<p>{{ '✓' if ok else '○' }} {{ tr(en,ar) }}</p>{% endfor %}
+{% for r in config.rooms %}<p>{{ r.name }} · {{ '✓' if r.images else '○' }} {{ tr('Photos','الصور') }} · {{ '✓' if r.description and (r.english or {}).get('description') else '○' }} {{ tr('Bilingual details','تفاصيل باللغتين') }} · {{ '✓' if design.get('spaces',{}).get(r.id|string) else '○' }} {{ tr('Facts','المواصفات') }}</p>{% endfor %}</details>
+<input type="hidden" name="revision" value="{{ config.options.get('editor_revision','') }}">
+<p>{{ tr('Live theme','التصميم المنشور') }} {{ config.theme_id }} · {{ tr('Draft theme','تصميم المسودة') }} {{ editing_theme }}</p>
+<div class="fields">
+<label>{{ tr('Compare','مقارنة') }}<select name="preview_version" class="form-select"><option value="draft">{{ tr('Current edits','التعديلات الحالية') }}</option><option value="live">{{ tr('Published','المنشور') }}</option></select></label>
+<label>{{ tr('Preview','معاينة') }}<select name="preview_page" class="form-select">{% for key,en,ar in [('home','Home','الرئيسية'),('space','Details','التفاصيل'),('checkout','Checkout','الدفع'),('receipt','Sample receipt','إيصال تجريبي'),('rates','Rate simulator','محاكاة الأسعار')] %}<option value="{{ key }}">{{ tr(en,ar) }}</option>{% endfor %}</select></label>
+<label>{{ tr('Room or session','الغرفة أو الفترة') }}<select name="preview_room" class="form-select">{% for r in config.rooms if r.is_active %}<option value="{{ r.id }}">{{ r.name }}</option>{% endfor %}</select></label>
+<label>{{ tr('Start','البداية') }}<input class="form-control" type="date" name="preview_start"></label>
+{% if config.site_type!='hall' %}<label>{{ tr('End','النهاية') }}<input class="form-control" type="date" name="preview_end"></label>{% endif %}
+</div><div id="sample-extras"></div>
+<p id="cover-warning" class="alert alert-warning" hidden>{{ tr("No cover selected. Add a photo or choose Cover under placement.","لم يتم اختيار غلاف. أضف صورة أو اختر الغلاف.") }}</p>
+<div class="editor-controls">
+  <button class="btn btn-outline-dark" type="button" data-view="desktop">{{ tr('Desktop preview','معاينة الكمبيوتر') }}</button>
+  <button class="btn btn-outline-dark" type="button" data-view="mobile">{{ tr('Mobile preview','معاينة الهاتف') }}</button>
+  <button class="btn btn-outline-success" name="action" value="draft">{{ tr('Save draft','حفظ المسودة') }}</button>
+  <button class="btn btn-success" name="action" value="save">{{ tr('Publish design','نشر التصميم') }}</button>
+</div>
+{% if config.options.website_draft %}<p>{{ tr('Editing your saved draft','تعديل المسودة المحفوظة') }} <button class="btn btn-link" name="action" value="discard" formnovalidate>{{ tr('Discard draft','تجاهل المسودة') }}</button></p>{% endif %}
+<div id="live" hidden><div role="status"></div><iframe sandbox="allow-scripts" title="{{ tr('Website preview','معاينة الموقع') }}"></iframe></div>
+<h4>{{ tr('Choose a theme','اختر التصميم') }}</h4>
+<div class="themes">
+{% set colors=['#1254b4','#ae461a','#087968','#161616','#88602c','#146073','#a44026','#1c2227','#22634d','#2546ce'] %}
+{% for id,label in property_themes.items() %}
+<label style="--sample:{{ colors[id-1] }}"><input type="radio" name="design_theme" value="{{ id }}" {{ 'checked' if id==editing_theme }}>
+<span class="sample s{{ id }}"><img alt="" src="{{ sorted_images[0].image_url if sorted_images else '/static/venue.svg' }}"><i></i><b></b></span>
+{{ id }} · {{ tr(*label) }}</label>{% endfor %}
+</div>
+<label><input type="checkbox" name="fullscreen" {{ 'checked' if design.fullscreen }}> {{ tr('Full-screen cover photo','صورة الغلاف بملء الشاشة') }}</label>
+<h4>{{ tr('Brand & typography','الهوية والخطوط') }}</h4>
+<div class="fields">
+{% for key,label,default in [('primary',tr('Primary','الرئيسي'),opts.color or '#10685f'),('secondary',tr('Secondary','الثانوي'),'#163849')] %}
+<label><input type="checkbox" name="use_{{ key }}" {{ 'checked' if design.get(key) or (key=='primary' and not design and opts.color) }}> {{ label }}<input class="form-control" type="color" name="{{ key }}" value="{{ design.get(key,default) }}"></label>
+{% endfor %}
+<input type="hidden" name="color" value="{{ opts.color or '#10685f' }}">
+{% for key,title,options,current in [
+('font',tr('English font','الخط الإنجليزي'),[('modern','Segoe UI'),('classic','Georgia'),('clean','Arial')],opts.font),
+('arabic_font',tr('Arabic font','الخط العربي'),[('modern','Tahoma'),('classic','Traditional Arabic'),('clean','Arial')],design.arabic),
+('logo_position',tr('Logo position','موضع الشعار'),[('start',tr('Start','البداية')),('center',tr('Center','المنتصف')),('end',tr('End','النهاية'))],design.logo),
+('logo_size',tr('Logo height','ارتفاع الشعار'),[('36','36 px'),('48','48 px'),('64','64 px'),('80','80 px')],design.get('size','48'))] %}
+<label>{{ title }}<select class="form-select" name="{{ key }}">{% for value,label in options %}<option value="{{ value }}" {{ 'selected' if value==current }}>{{ label }}</option>{% endfor %}</select></label>
+{% endfor %}
+{{ field('wa','WhatsApp (+218…)',opts.wa) }}
+{{ field('banner_ar','شريط الإعلان',opts.banner_ar) }}
+{{ field('banner_en','Promotional banner',opts.banner_en) }}
+{{ field('cta_ar','نص زر الحجز',design.cta_ar,'text','maxlength=40') }}
+{{ field('cta_en','Booking button',design.cta_en,'text','maxlength=40') }}
+</div>
+<details><summary>{{ tr('Homepage sections · drag or use arrows','أقسام الصفحة · اسحب أو استخدم الأسهم') }}</summary>
+<div data-sort>
+{% for key in design.get('order',sections) if key in sections %}
+<div draggable="true" class="sort-line">{{ move() }}<input type="hidden" name="section" value="{{ key }}">
+<strong>{{ tr(*sections[key]) }}</strong>
+<label><input type="checkbox" name="hide_{{ key }}" {{ 'checked' if key in design.get('hidden',[]) }}> {{ tr('Hide','إخفاء') }}</label>
+{% if key in website.CONTENT %}{{ pair(key,sections[key],design,1500) }}{% endif %}</div>
+{% endfor %}
+</div></details>
+<details><summary>{{ tr('Room and session details','تفاصيل الغرف والفترات') }}</summary>
+<p>{{ tr('Optional descriptions. Booking capacity and session times use the inventory settings.','بيانات وصفية اختيارية. يعتمد الحجز على إعدادات السعة ومواعيد الفترات.') }}</p>
+{% for room in config.rooms %}
+<details><summary>{{ copy_for(room,'name') }}</summary>
+{% for key,labels in website.fields(config).items() %}
+{{ pair('space_'~room.id~':'~key,labels[:2],design.get('spaces',{}).get(room.id|string,{})) }}
+{% endfor %}
+</details>{% endfor %}
+</details>
+<details><summary>{{ tr('Gallery · captions and image placement','الصور · الوصف والموضع') }}</summary>
+<div id="photos" data-sort>{% for image in sorted_images %}
+{% set prefix='photo_'~image.id~'_' %}{% set photo=design.get('photos',{}).get(image.id|string,{}) %}
+<div draggable="true" class="sort-line"><input type="hidden" name="photos" value="{{ image.id }}"><img src="{{ image.image_url }}" height="64" alt="">{{ move() }}
+<div class="fields">
+<label>{{ tr('Placement','موضع العرض') }}<select class="form-select" name="{{ prefix }}group">
+{% for k in ['cover','gallery'] + website.CONTENT|list %}
+<option value="{{ k }}" {{ 'selected' if photo.group==k }}>{{ tr('Cover','الغلاف') if k=='cover' else tr('Gallery only','المعرض فقط') if k=='gallery' else tr(*sections[k]) }}</option>
+{% endfor %}</select></label>
+<label>{{ tr('Focal point','مركز الصورة') }}<select class="form-select" name="{{ prefix }}focus">{% for k,ar in [('center','الوسط'),('left','اليسار'),('right','اليمين'),('top','الأعلى'),('bottom','الأسفل')] %}<option value="{{ k }}" {{ 'selected' if photo.focus==k }}>{{ tr(k,ar) }}</option>{% endfor %}</select></label>
+{{ field(prefix~'caption_ar','وصف الصورة',photo.caption_ar) }}{{ field(prefix~'caption_en','Caption',photo.caption_en) }}
+</div></div>{% else %}<p>{{ tr('Upload property photos in site settings first.','أضف صور المنشأة من الإعدادات أولاً.') }}</p>{% endfor %}</div></details>
+<details><summary>{{ tr("Room and session photos","صور الغرف والفترات") }}</summary>
+<p>{{ tr("Portrait crop preview · JPEG, PNG or WebP · 5 MB and 24 megapixels per photo","معاينة بالوضع العمودي · JPEG أو PNG أو WebP · 5 ميغابايت و24 مليون بكسل للصورة") }}</p>
+{% for r in config.rooms %}<h5>{{ copy_for(r,'name') }}</h5><div data-sort>
+{% for img in website.room_images(r,design) %}{% set meta=design.get('room_photos',{}).get(img.id|string,{}) %}
+<div draggable="true" class="sort-line"><input type="hidden" name="room_order_{{ r.id }}" value="{{ img.id }}"><img width="82" height="124" style="object-fit:cover" alt="" src="{{ img.image_url }}">{{ move() }}
+<div>{{ field('room_photo_'~img.id~'_caption_ar','وصف الصورة',meta.caption_ar) }}{{ field('room_photo_'~img.id~'_caption_en','Caption',meta.caption_en) }}</div></div>{% endfor %}</div>{% endfor %}</details>
+{% include 'discount_editor.html' %}
+<details><summary>{{ tr('Services, policies and extras','الخدمات والسياسات والإضافات') }}</summary>
+{% for key,title,ar in [('extras','Services, upgrades and package prices','الخدمات والترقيات وأسعار الباقات'),('faq','Frequently asked questions','الأسئلة الشائعة'),('cancellation','Cancellation and refund policy','سياسة الإلغاء والاسترداد')] %}
+<div class="fields"><label>{{ ar }}<textarea class="form-control" dir="rtl" name="{{ key }}">{{ opts.get(key,'') }}</textarea></label>
+<label>{{ title }}<textarea class="form-control" dir="ltr" name="{{ key }}_en">{{ opts.get(key+'_en','') }}</textarea></label></div>{% endfor %}
+<details class="mb-3"><summary>{{ tr("Bookable extras · flat fee per unit","خدمات إضافية للحجز · رسم ثابت لكل وحدة") }}</summary>
+{% for i in range(1,7) %}{% set entry=opts.get('catalog',{}).get(i|string,{}) %}
+<div class="fields">{{ field('service_ar_'~i,'الخدمة '~i,entry.ar) }}{{ field('service_en_'~i,'Service '~i,entry.en) }}{{ field('service_price_'~i,config.currency,entry.price,'number','min=0.001 step=0.001') }}</div>{% endfor %}</details>
+{% if config.billing.white_label %}<label><input type="checkbox" name="hide_brand" {{ 'checked' if opts.hide_brand }}> {{ tr('Hide platform branding','إخفاء علامة المنصة') }}</label>{% endif %}
+
+</details>
+<a href="{{ root }}/qr" class="btn btn-outline-secondary">{{ tr('Download public QR code','تحميل رمز الصفحة العامة') }}</a>
+</form></article>
+<script defer src="/static/editor.js"></script>

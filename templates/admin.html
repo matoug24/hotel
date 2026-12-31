@@ -81,10 +81,10 @@
 
         <div class="tab-pane fade" id="financials">
              <div class="row mb-4">
-                <div class="col-md-6"><div class="card shadow-sm border-start border-4 border-danger"><div class="card-body"><h6 class="text-muted small">{{ tr("Outstanding (Next 7 Days)", "المبالغ المستحقة خلال ٧ أيام") }}</h6><h3 class="text-danger">{{ config.currency }} {{ financials.outstanding_balance }}</h3></div></div></div>
-                <div class="col-md-6"><div class="card shadow-sm border-start border-4 border-success"><div class="card-body"><h6 class="text-muted small">{{ tr("Booking value by departure (7 days)", "قيمة الحجوزات حسب المغادرة خلال ٧ أيام") }}</h6><h3 class="text-success">{{ config.currency }} {{ financials.past_7_revenue }}</h3></div></div></div>
+                <div class="col-md-6"><div class="card shadow-sm border-start border-4 border-danger"><div class="card-body"><h6 class="text-muted small">{{ tr("Outstanding by departure (next 7 days)", "المتبقي حسب المغادرة خلال ٧ أيام") }}</h6><h3 class="text-danger">{{ config.currency }} {{ financials.outstanding_balance }}</h3>{% with rows=financials.outstanding_rows, balances=true %}{% include "departure_rows.html" %}{% endwith %}</div></div></div>
+                <div class="col-md-6"><div class="card shadow-sm border-start border-4 border-success"><div class="card-body"><h6 class="text-muted small">{{ tr("Booking value by departure (past 7 days)", "قيمة الحجوزات حسب المغادرة خلال ٧ أيام") }}</h6><h3 class="text-success">{{ config.currency }} {{ financials.past_7_revenue }}</h3>{% with rows=financials.past_rows, balances=false %}{% include "departure_rows.html" %}{% endwith %}</div></div></div>
             </div>
-            <div class="row"><div class="col-md-8"><div class="card shadow-sm"><div class="card-header bg-white"><h5 class="mb-0">{{ tr("Outstanding balances by arrival", "الأرصدة المستحقة حسب الوصول") }}</h5></div><div class="card-body"><canvas id="financialChart"></canvas></div></div></div><div class="col-md-4"><div class="card shadow-sm"><div class="card-header bg-white"><h5 class="mb-0">{{ tr("Bookings created today", "حجوزات أُنشئت اليوم") }}</h5></div><ul class="list-group list-group-flush">{% for b in financials.todays_transactions %}<li class="list-group-item d-flex justify-content-between"><div><strong>{{ b.guest_name }}</strong><br><small>{{ b.created_at.strftime('%H:%M') }}</small></div><div class="text-end"><span class="badge bg-light text-dark">{{ config.currency }} {{ b.total_price }}</span></div></li>{% else %}<li class="list-group-item text-center text-muted">{{ tr("No new bookings today", "لا توجد حجوزات جديدة اليوم") }}</li>{% endfor %}</ul></div></div></div>
+            <div class="row"><div class="col-md-8"><div class="card shadow-sm"><div class="card-header bg-white"><h5 class="mb-0">{{ tr("Confirmed balances by arrival", "الأرصدة المستحقة حسب الوصول") }}</h5></div><div class="card-body"><canvas id="financialChart"></canvas></div></div></div><div class="col-md-4"><div class="card shadow-sm"><div class="card-header bg-white"><h5 class="mb-0">{{ tr("Bookings created today", "حجوزات أُنشئت اليوم") }}</h5></div><ul class="list-group list-group-flush">{% for b in financials.todays_transactions %}<li class="list-group-item d-flex justify-content-between"><div><strong>{{ b.guest_name }}</strong><br><small>{{ b.created_at.strftime('%H:%M') }}</small></div><div class="text-end"><span class="badge bg-light text-dark">{{ config.currency }} {{ b.total_price }}</span></div></li>{% else %}<li class="list-group-item text-center text-muted">{{ tr("No new bookings today", "لا توجد حجوزات جديدة اليوم") }}</li>{% endfor %}</ul></div></div></div>
         </div>
 
         <div class="tab-pane fade" id="active">
@@ -221,7 +221,7 @@
                             <div class="row"><div class="col-6 mb-2"><input type="number" name="qty" placeholder="{{ tr("Qty", "العدد") }}" class="form-control" required></div><div class="col-6 mb-2"><input type="number" name="capacity" placeholder="{{ tr("Cap", "السعة") }}" class="form-control" required></div></div>
                             <div class="mb-2"><label>{{ tr("Custom Labels (csv):", "أسماء الوحدات مفصولة بفواصل إنجليزية") }}</label><input type="text" name="custom_labels" class="form-control"></div>
                             <div class="mb-2"><textarea name="desc" placeholder="{{ tr("Desc", "الوصف") }}" class="form-control" required></textarea></div>
-                            <div class="mb-2"><label>{{ tr("Photo:", "الصورة") }}</label><input type="file" name="images" class="form-control" multiple></div>
+                            <div class="mb-2"><label>{{ tr("Photo:", "الصورة") }}</label><small class="d-block">JPEG / PNG / WebP · 5 MB · 24 MP</small><input type="file" name="images" class="form-control" multiple></div>
                             <button class="btn btn-primary w-100">{{ tr("Create", "إنشاء") }}</button>
                         </form>
                     </div>
@@ -296,16 +296,11 @@
 
         <div class="tab-pane fade" id="site">
              <form action="/{{ config.extension }}/admin/update_site" method="post">{{ csrf_input(request)|safe }}{% include "english.html" %}
-                <div class="card shadow-sm p-4 mb-4 bg-light border-warning"><h5 class="text-warning">{{ tr("Site Status", "حالة الموقع") }}</h5><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="siteActive" name="is_active" value="true" {% if config.is_active %}checked{% endif %}><label class="form-check-label fw-bold" for="siteActive">{{ tr("Site is Online", "نشر الموقع") }}</label></div></div>
+                <div class="card shadow-sm p-4 mb-4 bg-light border-warning"><h5 class="text-warning">{{ tr("Site Status", "حالة الموقع") }}</h5><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="siteActive" name="is_active" value="true" {% if config.is_active %}checked{% endif %}><label class="form-check-label fw-bold" for="siteActive">{{ tr("Site is Online", "نشر الموقع") }}</label></div>{% include "website_address.html" %}</div>
                 <div class="row">
                     <div class="col-md-12 mb-3"><label class="fw-bold">{{ tr("Website Theme", "مظهر الموقع") }}</label>
-                        <select name="theme_id" class="form-select">
-                            <option value="1" {% if config.theme_id == 1 %}selected{% endif %}>{{ tr("Standard Blue", "الأزرق الكلاسيكي") }}</option>
-                            <option value="2" {% if config.theme_id == 2 %}selected{% endif %}>{{ tr("Sunset Luxury", "ألوان الغروب") }}</option>
-                            <option value="3" {% if config.theme_id == 3 %}selected{% endif %}>{{ tr("Tropical Vibes", "استوائي") }}</option>
-                            <option value="4" {% if config.theme_id == 4 %}selected{% endif %}>{{ tr("Modern Minimalist (B&W)", "أبيض وأسود") }}</option>
-                            <option value="5" {% if config.theme_id == 5 %}selected{% endif %}>{{ tr("Historic Classic (Gold)", "ذهبي كلاسيكي") }}</option>
-                        </select>
+                        <p>{{ tr('Live theme','التصميم المنشور') }} · {{ tr(*property_themes[config.theme_id or 1]) }}</p>
+                        <a class="btn btn-link px-0" href="/{{ config.extension }}/admin/desk?tab=design">{{ tr('Preview themes and edit website','معاينة التصاميم وتحرير الموقع') }} ↗</a>
                     </div>
 
                     <div class="col-md-12"><h5 class="mt-3 text-primary">{{ tr("Booking Rules & Security", "شروط الحجز والأمان") }}</h5></div>
@@ -315,7 +310,7 @@
                     </div>
                     <div class="col-md-3 mb-3">
                         <label class="form-label">{{ tr("Max Booking Duration (Days)", "أقصى مدة للإقامة بالأيام") }}</label>
-                        <input type="number" name="max_booking_days" class="form-control" value="{{ config.max_booking_days }}">
+                        <input type="number" min="{{ config.options.get('minimum',1) }}" max="365" name="max_booking_days" class="form-control" value="{{ config.max_booking_days }}"><small>{{ tr("Minimum nights","أقل عدد ليالٍ") }} {{ config.options.get('minimum',1) }}</small>
                     </div>
                     <div class="col-md-3 mb-3">
                         <label class="form-label">{{ tr("Max Rooms per Booking", "أقصى عدد للغرف في الحجز") }}</label>
@@ -351,7 +346,7 @@
                     <form action="/{{ config.extension }}/admin/upload_logo" method="post" enctype="multipart/form-data" class="d-flex gap-2 flex-grow-1 align-items-end">{{ csrf_input(request)|safe }}
                         <div class="w-100">
                             <label class="form-label">{{ tr("Upload property logo", "رفع الشعار") }}</label>
-                            <input type="file" name="logo" class="form-control" required accept="image/*">
+                            <small class="d-block">JPEG / PNG / WebP · 5 MB · 24 MP</small><input type="file" name="logo" class="form-control" required accept="image/*">
                         </div>
                         <button class="btn btn-dark">{{ tr("Upload", "رفع") }}</button>
                     </form>
@@ -363,7 +358,7 @@
 
             <h4 class="mt-4">{{ tr("Website Main Slider Photos", "صور واجهة الموقع") }}</h4>
             <form action="/{{ config.extension }}/admin/upload_hero" method="post" enctype="multipart/form-data" class="mb-4 d-flex gap-2">{{ csrf_input(request)|safe }}
-                <input type="file" name="images" class="form-control w-50" multiple required>
+                <small class="d-block">JPEG / PNG / WebP · 5 MB · 24 MP</small><input type="file" name="images" class="form-control w-50" multiple required>
                 <button class="btn btn-success">{{ tr("Upload Photos", "رفع الصور") }}</button>
             </form>
             <div class="row">
@@ -423,6 +418,12 @@
     function loadTapeChart() {
         var container = document.getElementById('visualization');
         if(!container) return;
+        if(!window.vis){
+            const fallback=document.createElement('a');
+            fallback.href='/{{ config.extension }}/admin/work?view=upcoming';
+            fallback.textContent={{ tr('Timeline unavailable · View reservations','المخطط غير متاح · عرض الحجوزات')|tojson }};
+            container.replaceChildren(fallback);return;
+        }
         container.innerHTML = '';
         fetch('/{{ config.extension }}/admin/api/tape_chart')
             .then(response => response.json())

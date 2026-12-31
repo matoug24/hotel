@@ -9,7 +9,7 @@ Start with one accommodation business and one wedding hall. Give each a named ad
 ## Before GitHub
 
 - [ ] Run the checks in [README.md](README.md). Inspect `git status --short --untracked-files=all` and `git diff --check`. Keep the repository private while reviewing its history.
-- [ ] Include the application, templates, static design assets, tests, CI workflow, documentation and all migrations. The upgrade path after `0287a90a6f2a` is `4dd9fae9bb66` → `01015c050c18` → `72c91ad260ef` → `d814c51746ac` → `be912c019fa3`. A tracked-only commit will miss essential files.
+- [ ] Include the application, templates, static design assets, tests, CI workflow, documentation and all migrations. The upgrade path after `0287a90a6f2a` is `4dd9fae9bb66` → `01015c050c18` → `72c91ad260ef` → `d814c51746ac` → `be912c019fa3` → `c821f0ea9210` → `f2a670dc9813`. A tracked-only commit will miss essential files.
 - [ ] Exclude local configuration, private keys, backups, environment folders and the local review folder. Four old JPEG files under `static/uploads` were already tracked. Verify ownership before sharing them. Ignoring the directory only protects new files.
 - [ ] Treat a credential once written in project notes as exposed if it was real. Revoke or rotate it before sharing the repository. The working copy is redacted and older commits may retain it. Follow [GitHub's sensitive data guidance](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
 - [ ] Wait for the GitHub booking checks on the intended commit before staging.

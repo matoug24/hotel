@@ -1,9 +1,21 @@
-<!doctype html><html lang="{{ lang }}" dir="{{ direction }}"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{ tr("Please check your request","تحقق من الطلب") }}</title>
-<body style="background:#f7f6f2;color:#154441;font:1.1rem/1.6 system-ui">
-<main style="margin:12vh auto;padding:2rem;max-width:32rem;background:white;border-radius:1rem">
-<h1>{{ tr("Please check your request","تحقق من الطلب") }}</h1>
-<p role="alert">{{ message(detail) }}</p>
-<button style="font:inherit;padding:.5rem 1.25rem" onclick="history.back()">{{ tr("Go back","رجوع") }}</button>
-</main></body></html>
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ direction }}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{ tr('Reservations are paused','الحجوزات متوقفة مؤقتاً') if config else tr('Please check your request','تحقق من الطلب') }}</title>
+<link rel="stylesheet" href="/static/css/guest.css">
+<link rel="stylesheet" href="/static/css/theme{{ theme if theme in property_themes else 6 }}.css">
+</head>
+<body>
+<main class="wrap" style="max-width:620px;margin:12vh auto">
+  <div class="content-card" style="padding:clamp(20px,4vw,50px)">
+    {% if logo_url %}<img src="{{ logo_url }}" alt="" style="height:60px;margin-bottom:20px">{% endif %}<div class="kicker">{{ (brand_en if lang=='en' and brand_en else brand_name) or 'LibyanBooking' }}</div>
+    <h1 style="margin-top:24px">{{ tr('Reservations are paused','الحجوزات متوقفة مؤقتاً') if config else tr('Please check your request','تحقق من الطلب') }}</h1>
+    <p role="alert">{{ message(detail) }}</p>
+    <div class="actions"><button class="action" onclick="history.back()">{{ tr('Go back','رجوع') }}</button>
+    {% if config %}<a class="action" href="{{ public_path }}/manage">{{ tr("My booking","حجزي") }}</a>{% endif %}
+    {% if not config %}<a href="{{ public_path or '/' }}">{{ tr('Home','الرئيسية') }}</a>{% endif %}</div>
+  </div>
+</main>
+</body></html>

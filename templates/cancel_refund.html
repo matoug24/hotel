@@ -1,0 +1,16 @@
+{% if user.role=="admin" and booking.deposit_amount>0 %}
+<div id="cancelRefund" hidden>{% with excess=booking.deposit_amount %}{% include 'settlement_fields.html' %}{% endwith %}</div>
+<script>
+(()=>{
+ const panel=document.getElementById('cancelRefund'), form=panel.closest('form');
+ function refresh(){
+   const active=form.elements.status.value==='cancelled';
+   panel.hidden=!active;
+   panel.querySelector('fieldset').disabled=!active;
+   form.elements.deposit.readOnly=active;
+   if(active)form.elements.deposit.value=form.elements.deposit.defaultValue;
+ }
+ form.elements.status.addEventListener('change',refresh);
+ refresh();
+})();
+</script>{% endif %}

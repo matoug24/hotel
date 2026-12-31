@@ -1,0 +1,24 @@
+/* Palm Garden — a botanical photo spread */
+:root {--paper:#edf2e6; --surface:#fffffa; --ink:#153e34; --deep:#10392f; --accent:#22634d; --radius:28px; --button:40px; --display:"Trebuchet MS",Tahoma,sans-serif; --weight:700}
+header {border:none}
+.cover {display:flex; flex-direction:column-reverse; width:var(--width); margin:auto}
+.intro {width:100%; padding:36px 0}
+.intro h1:lang(en) {letter-spacing:-.055em}
+.scenery {position:relative; display:flex; height:clamp(265px,32vw,510px); gap:20px}
+.scenery img {flex:1;min-width:0; border-radius:var(--radius)}
+.listings article {padding:12px}
+.photo {border-radius:20px; overflow:hidden}
+#search {margin-top:22px; box-shadow:none}
+#search :is(input,select) {background:var(--paper);border:none}
+.content-card .bg-light {border-radius:18px!important}
+@media(min-width:800px) {
+  .scenery .secondary {display:block; flex:.55; border-start-end-radius:180px}
+  .intro {display:grid; grid-template-columns:1.8fr 1fr; align-items:center; gap:8px 32px}
+  .kicker {grid-column:1/-1}
+  .intro h1 {font-size:clamp(3rem,5.3vw,5.8rem);grid-row:span 2;margin:0}
+  .intro p,.actions {margin:0}
+  .intro .actions {gap:12px}
+  .listings article:first-child:nth-last-child(3) {grid-column:span 2}
+  .listings {grid-template-columns:repeat(2, minmax(0,1fr))}
+  .listings article:first-child:nth-last-child(3) .photo {aspect-ratio:2.7}
+}

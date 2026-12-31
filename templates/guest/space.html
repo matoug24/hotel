@@ -1,0 +1,44 @@
+{% set page_kind="space" %}
+{% extends "guest/base.html" %}
+{% block content %}
+{% set photos=website.room_images(room,design) %}
+{% set data=design.get('spaces',{}).get(room.id|string,{}) %}
+<section class="wrap band space-detail">
+  <div>
+    <div class="heading"><h1>{{ copy_for(room,'name') }}</h1>
+    {% if photos %}<button class="gallery-link" data-open="gallery">{{ tr('All photos','كل الصور') }} · {{ photos|length }}</button>{% endif %}</div>
+    <div class="space-photos">
+      {% for img in photos[:3] %}<button data-preview="{{ loop.index0 }}"><img src="{{ img.image_url }}" srcset="{{ website.variants(img.image_url) }}" sizes="(max-width:900px) 95vw,55vw" alt="{{ website.localized(design.get('room_photos',{}).get(img.id|string,{}),'caption',lang) or copy_for(room,'name') }} · {{ loop.index }}"></button>
+      {% else %}<img src="/static/venue.svg" alt="">{% endfor %}
+    </div>
+    <p class="lines">{{ copy_for(room,'description') }}</p>
+    <dl class="facts">
+      <div><dt><i class="bi bi-people"></i> {{ tr('Capacity','السعة') }}</dt><dd>{{ room.capacity }}</dd></div>
+      <div><dt><i class="bi bi-clock"></i> {{ tr('Session','الفترة') if hall else tr('Check-in & checkout','الوصول والمغادرة') }}</dt>
+      <dd dir="ltr">{% if hall %}{{ room.timing.get('start') or ('09:00' if room.session_type=='Morning' else '16:00') }} – {{ room.timing.get('end') or ('14:00' if room.session_type=='Morning' else '00:00') }}{% else %}14:00 → 11:00{% endif %}</dd></div>
+      {% for key,labels in website.fields(config).items() if website.localized(data,key,lang) %}
+      <div><dt><i class="bi bi-{{ labels[2] }}"></i> {{ tr(*labels[:2]) }}</dt><dd class="lines">{{ website.localized(data,key,lang) }}</dd></div>
+      {% endfor %}
+    </dl>
+    {% include "guest/gallery.html" %}
+  </div>
+  <aside id="search">
+    <h3>{{ room.price_per_night }} {{ config.currency }}</h3>
+    <p>{{ tr('Base rate per session','السعر الأساسي للفترة') if hall else tr('Base rate per night','السعر الأساسي لليلة') }}</p>
+    <form id="searchForm" data-quote="{{ public_path }}/api/calculate_price" data-capacity="{{ room.capacity }}" data-currency="{{ config.currency }}" data-token="{{ csrf_token(request) }}" data-dates data-room="{{ room.id }}" method="get" action="{{ public_path }}/{{ 'search_hall' if hall else 'book/'~room.id }}">
+      {% if hall %}<label>{{ tr('Event date','تاريخ المناسبة') }}<input type="date" min="{{ local_today }}" name="booking_date" required></label>
+      <label>{{ tr('Guests','الضيوف') }}<input type="number" name="guests" min="1" max="{{ room.capacity }}" value="1" required></label>
+      <input type="hidden" name="session_type" value="{{ room.session_type }}">
+      {% else %}
+      <label>{{ tr('Arrival','تاريخ الوصول') }}<input type="date" min="{{ local_today }}" name="check_in" required></label>
+      <label>{{ tr('Departure','تاريخ المغادرة') }}<input type="date" min="{{ local_today }}" name="check_out" required></label>
+      <label>{{ tr('Guests','الضيوف') }}<input type="number" name="guests" min="1" max="{{ room.capacity * (config.max_rooms_per_booking or 2) }}" value="1" required></label>
+      {% endif %}
+      <output class="space-price" aria-live="polite"></output>
+      <button class="action">{{ cta }}</button>
+    </form>
+    <div data-picker="search"></div>
+  </aside>
+</section>
+{% if rooms and 'rooms' not in hidden %}<section class="wrap band"><h2>{{ tr('Other sessions','فترات أخرى') if hall else tr('Other rooms','غرف أخرى') }}</h2>{% include "guest/cards.html" %}</section>{% endif %}
+{% endblock %}

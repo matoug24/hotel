@@ -1,0 +1,14 @@
+{% if booking.terms.pricing %}<details class="my-2"><summary>{{ tr("Pricing history","سجل الأسعار") }}</summary>{% for pricing in booking.terms.pricing|reverse %}<h6>{{ pricing.at[:16] }}</h6>{% include "rate_record.html" %}{% endfor %}</details>{% endif %}
+{% if booking.group_code %}<p>{{ tr("Group","المجموعة") }} · {{ booking.group_code }}</p>{% endif %}
+{% if booking.terms.settlements %}
+<article class="card p-3 mb-3">
+<h5>{{ tr("Refund history","سجل الاسترداد") }} · {{ config.currency }}</h5>
+<p>{{ tr("Approved","المعتمد") }} {{ booking.refund_approved }} · {{ tr("Refunded","المسترد") }} {{ booking.refund_paid }} · {{ tr("Refund due","المتبقي للاسترداد") }} {{ booking.refund_due }}</p>
+{% for entry in booking.terms.settlements if entry.fee|float>0 %}<p>{{ tr("Retained fee","رسوم محتجزة") }} {{ entry.fee }} · {{ entry.reason }}</p>{% endfor %}
+{% if user.role=="admin" and booking.refund_due>0 %}
+<form method="post">{{ csrf_input(request) }}
+<input type="hidden" name="status" value="{{ booking.status }}"><input type="hidden" name="version" value="{{ booking.version }}"><input type="hidden" name="guest_name" value="{{ booking.guest_name }}">
+<label>{{ tr("Amount just returned to the guest","المبلغ الذي أعيد للضيف الآن") }} <input name="refund_payment" type="number" min="0.001" max="{{ booking.refund_due }}" step="0.001" required class="form-control"></label>
+<button class="btn btn-primary">{{ tr("Record refund","تسجيل الاسترداد") }}</button>
+</form>{% endif %}
+</article>{% endif %}

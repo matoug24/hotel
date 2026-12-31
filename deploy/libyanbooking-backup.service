@@ -8,6 +8,8 @@ Group=libyanbooking
 WorkingDirectory=/srv/libyanbooking
 EnvironmentFile=/etc/libyanbooking/app.env
 ExecStart=/srv/libyanbooking/.venv/bin/python backup.py /var/backups/libyanbooking
+StateDirectory=libyanbooking
+Environment=BACKUP_STATUS_DIR=/var/lib/libyanbooking/backup-status
 PrivateTmp=true
 ProtectSystem=strict
 ReadWritePaths=/var/backups/libyanbooking

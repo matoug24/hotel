@@ -47,6 +47,11 @@ class Change(BaseModel):
     end: date
     slot: str = Field(max_length=40)
     status: str
+    refundable: Decimal | None = Field(None, ge=0, max_digits=16, decimal_places=3)
+    refund_payment: Decimal | None = Field(None, gt=0, max_digits=16, decimal_places=3)
+    fee_reason: str = Field("", max_length=500)
+    review_token: str = ""
+    debt_reason: str = Field("", max_length=500)
     paid: Decimal = Field(ge=0, max_digits=16, decimal_places=3)
 
 
@@ -151,6 +156,7 @@ def describe(b, user, lang):
         guests=b.guests_count or 1,
         room=((room.english or {}).get("name") if lang == "en" else None) or room.name,
         unit=b.assigned_unit.label if b.assigned_unit else "",
+        local_times=f"{b.check_in:%Y-%m-%d %H:%M} – {b.check_out:%Y-%m-%d %H:%M}",
         start=b.check_in.date(),
         end=b.check_out.date(),
         slot=room.session_type or "",
@@ -159,14 +165,18 @@ def describe(b, user, lang):
                 ((r.english or {}).get("name") if lang == "en" else None) or r.name
             )
             for r in user.config.rooms
-            if r.is_active and r.session_type
+            if (r.is_active or r.id == room.id) and r.session_type
         },
         required=amount(minimum_payment(b.terms, b.total_price, user.config.currency)),
         status=b.status,
         options=allowed_states(b, user),
         paid=amount(b.deposit_amount),
+        refund_due=amount(b.refund_due),
+        refund_paid=amount(b.refund_paid),
+        retained_fee=amount(b.retained_fee),
+        can_settle=user.role == "admin",
         total=amount(b.total_price),
-        remaining=amount(b.total_price - b.deposit_amount),
+        remaining=amount(b.balance_due),
         currency=user.config.currency,
         deadline=int(b.hold_until.timestamp())
         if b.status == "pending" and b.hold_until
@@ -217,6 +227,7 @@ def dashboard(
                     for col in (
                         Booking.guest_name,
                         Booking.booking_code,
+                        Booking.group_code,
                         Booking.guest_phone,
                     )
                 )
@@ -318,7 +329,12 @@ def change(
     db: Session = Depends(get_db),
 ):
     session, user = auth
-    save_changes(
+    preview = save_changes(
+        review_token=data.review_token,
+        refundable=data.refundable,
+        fee_reason=data.fee_reason,
+        refund_payment=data.refund_payment,
+        debt_reason=data.debt_reason,
         booking_id=booking_id,
         version=data.version,
         guest_name=data.name.strip(),
@@ -335,4 +351,6 @@ def change(
         context={"config": user.config, "user": user},
         db=db,
     )
+    if preview:
+        return {"ok": False, "review": preview}
     return {"ok": True}

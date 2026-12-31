@@ -9,6 +9,10 @@
         </div>
     </div>
     {% for service in booking.terms.get('services',[]) %}<p>{{ tr("Included extra","خدمة مشمولة") }} · {{ service[lang] }} · {{ service.price }} {{ config.currency }}</p>{% endfor %}{% if booking.status=='pending' %}<div class="alert alert-info">{{ tr("Minimum payment to confirm","الحد الأدنى لتأكيد الحجز") }} · {{ minimum_payment(booking.terms,booking.total_price,config.currency) }} {{ config.currency }} · {{ deadline(booking) }}</div>{% endif %}
+    {% if user.role=='admin' %}{% for a in booking.actions if a.kind=='proof' and not a.batch and a.result=='open' %}
+    <details {{ 'open' if request.query_params.get('review')==a.id|string }}><summary>{{ tr("Review payment proof","مراجعة إثبات الدفع") }}</summary><img style="max-width:100%;max-height:360px" src="/{{ config.extension }}/admin/proof/{{ a.id }}" alt="{{ tr('Payment proof','إثبات الدفع') }}"></details>{% endfor %}{% endif %}
+    {% include "settlement.html" %}
+    {% if booking.display_status in ('cancelled','expired') %}<p>{{ status_label(booking.closure_label) }}</p>{% else %}
     <div class="card shadow p-4">
         <form action="/{{ config.extension }}/admin/edit_booking/{{ booking.id }}" method="post">{{ csrf_input(request) }}
         {% if booking %}<input type="hidden" name="version" value="{{ booking.version }}">
@@ -57,9 +61,10 @@
                 </div>
             </div>
 
+            {% include "cancel_refund.html" %}
             <button class="btn btn-primary w-100">{{ tr("Save Changes", "حفظ التغييرات") }}</button>
         </form>
 
     </div>
 </div>
-{% endblock %}
+{% endif %}{% endblock %}

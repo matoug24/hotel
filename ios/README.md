@@ -43,7 +43,7 @@ Allow outbound HTTP/2 over TLS to Apple on port 443. The FastAPI process runs th
 - Sign in, select **Enable booking notifications** and grant permission. Verify language selection and account settings. Sessions last 30 days and are saved in the device Keychain. A password reset invalidates existing sessions.
 - Send a new reservation from a different browser with the app in the background. Confirm the notification arrives. It contains the event type and internal IDs, without guest name, phone number, notes or amounts. Tap it to open the authenticated booking.
 - Verify a hold approaching expiry generates a reminder within the final 30 minutes. Check confirmation, date changes, cancellation, expiration, check-in and checkout. Use a second administrator or browser to verify conflicting updates trigger a refresh warning.
-- Verify the balance and invoice after payment or rescheduling. A date or hall session change recalculates the rate when saved. Confirm the new total with the guest. Reconcile any refund manually before clearing the paid amount to cancel.
+- Verify the balance and invoice after payment or rescheduling. Review the new rate and balance with the guest before accepting a move. On a paid cancellation or a move with excess funds, leave the paid amount unchanged, enter the refund amount and explain any retained fee. Reopen the record to log each actual repayment.
 - Sign out while connected and verify the phone stops receiving alerts for that account. Sign in to a second property and confirm isolation. If revocation fails while offline, disable notifications on the device and reset the property password to revoke the server session.
 
 ## Delivery behavior

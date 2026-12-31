@@ -1,0 +1,19 @@
+<details><summary>{{ tr('Online discounts','خصومات الحجز الإلكتروني') }}</summary>
+<p>{{ tr('Promotional text and section visibility do not change prices. Only these rules apply discounts.','النص الترويجي وإخفاء القسم لا يغيران الأسعار. تحدد هذه القواعد الخصم.') }}</p>
+{% for offer in opts.get('discounts',[]) %}<p>{{ offer.percent }}% · {{ offer.start }} – {{ offer.end }} · {{ tr('Scheduled','مجدول') if offer.start>today.isoformat() else tr('Expired','منتهٍ') if offer.end<today.isoformat() else tr('Active dates','الفترة سارية') }}</p>{% endfor %}
+<p>{{ tr('Each night or session gets the largest eligible discount after rate adjustments. Both dates are included. Extras and staff bookings are excluded.','يُطبّق أكبر خصم على كل ليلة أو فترة بعد تعديل الأسعار، شاملاً تاريخي البداية والنهاية، دون الإضافات وحجوزات الموظفين.') }}</p>
+{% macro row(p) %}
+<div class="fields">
+<label>{{ tr('Applies to','النطاق') }}<select class="form-select" name="promo_room"><option value="">{{ tr('All','الكل') }}</option>
+{% for room in config.rooms %}<option value="{{ room.id }}" {{ 'selected' if room.id==p.room }}>{{ copy_for(room,'name') }}</option>{% endfor %}
+{% if p.room and p.room not in config.rooms|map(attribute='id')|list %}<option selected value="{{ p.room }}">{{ tr('Deleted · remove offer','محذوف · أزل العرض') }}</option>{% endif %}</select></label>
+{{ field('promo_start',tr('From','من'),p.start,'date','required') }}
+{{ field('promo_end',tr('Through','حتى'),p.end,'date','required') }}
+{{ field('promo_percent',tr('Discount %','الخصم %'),p.percent,'number','required min=0.01 max=99.99 step=0.01') }}
+<button class="btn btn-outline-danger align-self-center" type="button" data-remove>{{ tr('Remove','إزالة') }}</button>
+</div>
+{% endmacro %}
+{% for p in opts.get('discounts',[]) %}{{ row(p) }}{% endfor %}
+<template id="offerTemplate">{{ row({}) }}</template>
+<button class="btn btn-outline-success" type="button" id="addOffer">{{ tr('Add discount','إضافة خصم') }}</button>
+</details>

@@ -9,13 +9,14 @@
         <p>{{ booking.guests_count }} {{ tr("guests","ضيوف") }}</p>{% endif %}
         <p class="small text-muted">{{ tr("An administrator must record payment to confirm. Amounts in", "على المدير تسجيل الدفعة لتأكيد الحجز. العملة") }} <b>{{ config.currency }}</b></p>
             <div class="row">
+                <label class="col-md-4 mb-3">{{ tr("Guest count","عدد الضيوف") }}<input class="form-control" name="guests_count" type="number" min="1" required><small>{{ tr("The total capacity applies even when seating or age limits differ.","تُطبق السعة الإجمالية حتى عند اختلاف حدود الجلوس أو الأعمار.") }}</small></label>
                 <div class="col-md-4 mb-3"><label>{{ tr("Guest Name", "اسم الضيف") }}</label><input type="text" name="guest_name" class="form-control" required></div>
                 <div class="col-md-4 mb-3"><label>{{ tr("Phone", "الهاتف") }}</label><input type="text" name="guest_phone" class="form-control"></div>
                 <div class="col-md-4 mb-3"><label>{{ tr("Email", "البريد الإلكتروني") }}</label><input type="email" name="guest_email" class="form-control"></div>
                 
                 <div class="col-md-6 mb-3"><label>{{ tr("Check In", "الوصول") }}</label><input type="date" name="check_in" class="form-control" required></div>
                 <div class="col-md-6 mb-3"><label>{{ tr("Check Out", "المغادرة") }}</label><input type="date" name="check_out" class="form-control" required></div>
-                <div class="col-md-4 mb-3"><label>{{ tr("Room Type", "نوع الغرفة") }}</label><select name="room_id" class="form-select">{% for r in rooms %}<option value="{{ r.id }}">{{ copy_for(r,'name') }}</option>{% endfor %}</select></div>
+                <div class="col-md-4 mb-3"><label>{{ tr("Room Type", "نوع الغرفة") }}</label><select name="room_id" class="form-select">{% for r in rooms %}<option value="{{ r.id }}">{{ copy_for(r,'name') }} · {{ tr("Capacity","السعة") }} {{ r.capacity }}</option>{% endfor %}</select></div>
                 <div class="col-md-4 mb-3"><label>{{ tr("Unit (Optional)", "الوحدة (اختياري)") }}</label><select name="room_unit_id" class="form-select"><option value="0">{{ tr("Auto-Assign", "تخصيص تلقائي") }}</option>{% for u in units %}<option value="{{ u.id }}">{{ u.room_type.name }} · {{ u.label }}</option>{% endfor %}</select></div>
                 <div class="col-md-4 mb-3"><label>{{ tr("Status", "الحالة") }}</label><select name="status" class="form-select"><option value="pending">{{ tr("Pending", "مؤقت") }}</option>{% if user.role=="admin" %}<option value="confirmed">{{ tr("Confirmed", "مؤكد") }}</option>{% endif %}</select></div>
                 <div class="col-md-6 mb-3"><label>{{ tr("Deposit", "المدفوع") }}</label><input type="number" step="0.001" name="deposit" min="0" {% if user.role!="admin" %}readonly{% endif %} value="0.0" class="form-control"></div>

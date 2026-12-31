@@ -1,0 +1,170 @@
+/* Shared foundations for the guest collection */
+:root {
+  --body: "Segoe UI", Tahoma, sans-serif;
+  --display: Georgia, "Times New Roman", serif;
+  --radius: 4px;
+  --button: var(--radius);
+  --surface: #fff;
+  --line: color-mix(in srgb, var(--ink) 18%, transparent);
+  --soft: color-mix(in srgb, var(--ink) 6%, var(--surface));
+  --muted: color-mix(in srgb, var(--ink) 75%, var(--surface));
+  --width: min(88%, 1230px);
+  --brand: var(--accent);
+  --weight: 400;
+}
+* {box-sizing:border-box}
+body {margin:0; background:var(--paper); color:var(--ink); font: 1rem/1.6 var(--body); overflow-wrap:anywhere; min-height:100svh; display:flex; flex-direction:column}
+main {flex:1}
+a {color:inherit; text-decoration:none}
+a:hover, .gallery-link:hover {text-decoration:underline; text-underline-offset:.3em}
+button {cursor:pointer; background:none; border:none; color:inherit; font:inherit}
+:focus-visible {outline:3px solid currentColor; outline-offset:4px}
+img {display:block; max-width:100%; object-fit:cover}
+.wrap {width:var(--width); margin-inline:auto}
+.band {padding-block:clamp(40px,5vw,80px)}
+.band + .band, details {border-top:1px solid var(--line)}
+:is(h1,h2,h3,h4,h5,.identity) {font-family:var(--display); font-weight:var(--weight); line-height:1.12; margin:0 0 .55em}
+h1,h2 {font-size:clamp(2rem,3.7vw,3.5rem)}
+h3 {font-size:clamp(1.6rem,2.1vw,2.1rem)}
+:lang(ar):is(h1,h2,h3,h4,h5,.identity) {line-height:1.45; letter-spacing:normal}
+.lines {white-space:pre-line}
+.notice {background:var(--deep); color:white; text-align:center; padding:8px; font-size:.9rem}
+header {position:relative; z-index:4; border-bottom:1px solid var(--line)}
+.mast, nav, .identity, .actions, .heading, .offer, .pager {display:flex; align-items:center; gap:clamp(14px,2vw,32px)}
+.mast {min-height:86px; padding-block:14px; font-size:.94rem; font-weight:600}
+.identity {margin:0; margin-inline-end:auto; gap:12px; font-size:1.55rem}
+.identity img {height:48px; max-width:95px; object-fit:contain}
+.identity svg {flex:none; color:var(--brand)}
+.mast .no-print {background:none!important}
+.mast .no-print a {color:inherit!important}
+.mast :is(nav,.lookup,.no-print) {flex:none}
+.lookup {border:1px solid; padding:10px 17px; border-radius:var(--button)}
+.menu, .secondary {display:none}
+.cover {position:relative; isolation:isolate}
+.scenery {position:absolute; inset:0; z-index:-1}
+.scenery img {width:100%;height:100%}
+.intro {width:var(--width); margin:auto; padding-block:clamp(64px,8vw,128px)}
+.intro h1 {font-size:clamp(3.2rem,6.7vw,7.2rem); margin:.24em 0}
+.intro p {max-width:54ch; font-size:clamp(1rem,1.4vw,1.25rem)}
+.kicker, .listing>small {font-weight:650; font-size:.84rem}
+:lang(en):is(.kicker,.listing>small) {text-transform:uppercase; letter-spacing:.15em}
+.actions {margin-top:30px; flex-wrap:wrap}
+.gallery-link {padding:8px 0; border-bottom:1px solid; font-size:.94rem}
+.action, .btn-primary-custom, .btn-success {
+  display:inline-flex; align-items:center; justify-content:center; gap:10px;
+  background:var(--brand); color:#fff; border:0; border-radius:var(--button);
+  padding:14px 24px; font:600 .98rem/1.5 var(--body); text-align:center; transition:filter .2s;
+}
+.action:hover,.btn-primary-custom:hover,.btn-success:hover {background:var(--brand); color:white; filter:brightness(.85); text-decoration:none}
+#search {position:relative; width:var(--width); margin:auto; padding:clamp(20px,2.3vw,36px); background:var(--surface); border-radius:var(--radius); box-shadow:0 14px 45px #182c3514; scroll-margin-top:20px}
+#search form {display:flex; align-items:end; gap:22px}
+#search label {flex:1; min-width:0; font-weight:650; font-size:.92rem}
+#search :is(input,select), .form-control, .form-select {
+  border:1px solid var(--line); color:var(--ink); background-color:var(--surface); padding:12px;
+  min-height:52px; width:100%; min-width:0; border-radius:min(var(--radius),12px); font:400 1rem/1.5 var(--body)
+}
+#search :is(input,select) {display:block; margin-top:7px}
+#search .action {min-height:52px}
+.form-control:focus,.form-select:focus {color:var(--ink); background-color:var(--surface); border-color:var(--brand); box-shadow:0 0 0 3px var(--line)}
+.heading,.offer {justify-content:space-between; flex-wrap:wrap}
+.heading {margin-bottom:32px}
+.heading :is(h1,h2) {margin:0}
+.heading a {border-bottom:1px solid; font-weight:600}
+.criteria {padding:18px; background:var(--soft); margin-bottom:32px; border-radius:var(--radius)}
+.listings {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,325px),1fr)); gap:28px}
+article {background:var(--surface); border-radius:var(--radius); overflow:hidden; display:flex; flex-direction:column; min-width:0}
+.photo {position:relative; min-height:225px; aspect-ratio:1.55; max-height:460px; width:100%}
+.photo img {position:absolute; inset:0; width:100%; height:100%}
+.pager {position:absolute; bottom:14px; right:14px; background:#071820c9; color:white; border-radius:24px; font-size:.85rem; gap:2px}
+.pager button {width:44px; height:44px; font-size:1.5rem}
+.listing {padding:clamp(20px,2vw,32px); flex:1; display:flex; flex-direction:column}
+.listing h3 {margin-top:10px}
+.listing p,.listing small {color:var(--muted)}
+.offer {border-top:1px solid var(--line); padding-top:20px; margin-top:auto; gap:14px}
+.offer strong {font-size:1.23rem}
+.offer small {display:block}
+.offer .action {padding:12px 18px}
+dialog {width:min(94%,960px); background:var(--surface); color:var(--ink); border:none; border-radius:var(--radius)}
+dialog::backdrop {background:#08131ade}
+dialog form {position:sticky; top:0; text-align:end}
+dialog img {width:100%; margin-top:14px}
+body:has(dialog[open]) {overflow:hidden}
+#info:has(iframe),.foot {display:grid; grid-template-columns:1fr 1fr; gap:6%}
+#info ul {columns:2; padding-inline-start:20px}
+iframe {width:100%; min-height:300px; height:100%; border:none; border-radius:var(--radius)}
+details {padding:18px 0}
+summary {font-weight:600}
+details p {margin:14px 0}
+footer {background:var(--deep);color:white}
+.foot {grid-template-columns:2fr 1fr 1fr; padding-block:56px}
+.foot a {display:block; width:fit-content; max-width:100%; padding-block:5px}
+.foot h2 {font-size:2rem}
+.fc {--fc-border-color:var(--line); --fc-button-bg-color:var(--deep); --fc-button-border-color:var(--deep); --fc-today-bg-color:var(--soft); font-size:.94rem}
+.fc .fc-multimonth {background:var(--surface);border-radius:var(--radius)}
+.fc .fc-multimonth-daygrid,.fc .fc-multimonth-header {background:var(--surface)}
+.fc .fc-toolbar-title {font-size:1.15rem; margin:0; text-align:center}
+.fc a {color:inherit}
+.legend {text-align:center; margin-top:16px; font-size:.88rem}
+.legend:before,.legend span:before {content:""; display:inline-block; width:10px; height:10px; border-radius:50%; background:#28a745; margin-inline:12px 6px}
+.legend span:before {background:#dc3545}
+/* Checkout, booking lookup and receipt */
+.section-padding {padding-block:clamp(32px,5vw,86px)}
+.content-card {background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:0 18px 56px #1015230a; min-width:0}
+.content-card.p-4,.content-card.p-5 {padding:clamp(20px,3vw,46px)!important}
+.content-card :is(.bg-light,.border) {background-color:var(--soft)!important; border-color:var(--line)!important}
+.content-card :is(.text-success,.text-primary,.btn-link) {color:var(--accent)!important}
+.content-card :is(.text-muted,.text-dark) {color:var(--muted)!important}
+.content-card [class*="btn-outline"] {color:var(--ink); border-color:var(--line); border-radius:var(--button); padding:10px}
+.content-card [class*="btn-outline"]:hover {background:var(--deep); color:#fff}
+.content-card .badge {color:var(--ink); background:var(--surface)!important; padding:10px; white-space:normal}
+.content-card .section-title {font-size:clamp(1.8rem,3vw,2.8rem)}
+.content-card label {font-size:.95rem}
+.content-card input[type=checkbox] {accent-color:var(--brand)}
+.content-card input[type=file] {max-width:100%}
+.content-card .border-bottom {line-height:1.95}
+.booking .col-md-6:has(> .content-card) {width:min(100%,760px)}
+.booking .col-md-4>.content-card {position:sticky;top:20px}
+@media(max-width:1050px) {
+  .menu {display:block; font-size:1.4rem; padding:6px}
+  nav {display:none; position:absolute; inset:100% 0 auto; background:var(--surface); padding:24px; box-shadow:0 18px 22px #0001}
+  nav.expanded {display:grid}
+  #search form {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px}
+  #search button:last-child:nth-child(3) {grid-column:1/-1}
+  .booking .row.justify-content-center>div {width:100%; margin-bottom:20px}
+}
+@media(max-width:720px) {
+  :root {--width:91%}
+  .mast {flex-wrap:wrap; gap:8px; min-height:68px}
+  .identity {font-size:1.12rem; gap:6px; flex:1; min-width:100px}
+  .identity svg,.identity img {width:26px;height:32px}
+  .lookup {font-size:.8rem; padding:8px}
+  .mast .no-print {font-size:.8rem!important}
+  .intro h1 {font-size:clamp(2.5rem,11vw,4rem)}
+  .actions {gap:16px}
+  .action {padding:13px 16px}
+  #info:has(iframe),.foot {grid-template-columns:100%; gap:24px}
+  .fc {font-size:.8rem}
+  .fc .fc-multimonth-month {padding:0 4px}
+  .listings {grid-template-columns:100%}
+}
+@media(max-width:540px) {
+  #search form {grid-template-columns:100%}
+  .content-card.p-3 {padding:10px!important}
+}
+@media(prefers-reduced-motion:reduce) {* {scroll-behavior:auto!important; transition:none!important}}
+.step {margin:28px 0 18px; padding-top:24px; border-top:1px solid var(--line)}
+.receipt {max-width:900px}
+.receipt .content-card,.deadline {margin-bottom:24px}
+.receipt h2 {font:650 1.6rem/1.5 var(--body); margin:0}
+.receipt dl,.deadline {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; padding:22px; border-radius:var(--radius); background:var(--soft)}
+.receipt dt {font-size:.9rem; color:var(--muted)}
+.receipt dd {margin:0}
+.deadline {background:#fff1cb; color:#523609; align-items:center}
+.deadline strong {display:block; font-size:1.25rem}
+.receipt details form {padding-top:16px; border-top:1px solid var(--line)}
+.receipt details button {width:100%}
+.receipt .offer {margin-bottom:16px}
+.manage form.content-card {margin-block:5vh}
+@media(max-width:560px) {
+  .receipt dl,.deadline {grid-template-columns:100%}
+}

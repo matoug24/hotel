@@ -23,6 +23,8 @@
     <a class="btn btn-sm btn-outline-secondary" href="/{{ config.extension }}/admin">{{ tr("Dashboard","لوحة الإدارة") }}</a>
     <a class="btn btn-sm btn-success" href="/{{ config.extension }}/admin/desk">{{ tr("Operations","العمليات") }}</a>
     <a class="btn btn-sm btn-outline-secondary" href="/{{ config.extension }}/admin/security">{{ tr("Account security","أمان الحساب") }}</a>
+    <a class="btn btn-sm btn-primary" href="/{{ config.extension }}/admin/work">{{ tr("Daily work","مهام اليوم") }}</a>
+    <form class="d-flex" action="/{{ config.extension }}/admin/history"><input class="form-control form-control-sm" name="q" aria-label="{{ tr('Find reservation','بحث عن حجز') }}" placeholder="{{ tr('Name, phone or code','الاسم أو الهاتف أو الرمز') }}"><button class="btn btn-sm btn-outline-primary">{{ tr('Find','بحث') }}</button></form>
     {% include "install.html" %}</div>{% endif %}
     {% block content %}{% endblock %}
     

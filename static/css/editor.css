@@ -1,0 +1,29 @@
+.editor-controls{display:flex;flex-wrap:wrap;gap:8px;position:sticky;top:0;z-index:5;background:white;padding-block:12px}
+#editor details{padding:16px 0;border-top:1px solid #dce6e8}
+#editor summary{font-weight:650;margin-bottom:12px}
+#editor input[type=color]{height:44px}
+#editor .themes{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.themes label{border:2px solid #e0e5e8;padding:8px;border-radius:10px;cursor:pointer;position:relative}
+.themes label:has(:checked){border-color:var(--sample)}
+.themes input{position:absolute;top:14px;inset-inline-end:14px;z-index:1;accent-color:var(--sample)}
+.sample{display:block;background:#f5f2ea;height:94px;position:relative;overflow:hidden;margin-bottom:6px;border-top:6px solid var(--sample)}
+.sample img,.sample i,.sample b{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.sample i{background:white;inset:70% 8%;width:84%;height:20%;border-inline-end:30px solid var(--sample);box-shadow:0 2px 8px #0002}
+.sample b{background:var(--sample);height:8px;width:32%;inset:40% 6%}
+.s2 img,.s7 img,.s10 img{left:43%;width:57%}
+.s7 img{border-radius:45% 0 0}
+.s3 img,.s9 img{height:54%;top:22%;border-radius:15px}
+.s3 b,.s9 b,.s10 b{top:6%}
+.s4 img{filter:grayscale(1)}
+.s5 img{border:5px double #e3c483}
+.s6 b,.s5 b{left:35%;background:white}
+.s8 i,.s10 i{height:68%;width:30%;top:19%;background:var(--sample)}
+.s8 i{left:60%}
+.sort-line{border:1px solid #dde6e5;border-radius:12px;padding:10px;margin:6px 0;cursor:grab}
+.sort-line label{margin-inline:8px}
+#live{overflow:hidden;text-align:center;background:#edf1f0;border-radius:14px}
+#live iframe{width:100%;height:62vh;border:0;background:white}
+#live[data-mode=mobile] iframe{max-width:390px}
+#live[data-mode=desktop] iframe{width:1360px;height:900px;transform-origin:top left;transform:scale(var(--scale,.6));display:block}
+#live[data-mode=desktop]{direction:ltr;height:calc(900px * var(--scale,.6) + 24px)}
+@media(min-width:1300px){.desk:has(#live:not([hidden])){max-width:1580px}#editor:has(#live:not([hidden])){padding-inline-end:51%;position:relative}#live:not([hidden]){position:sticky;top:88px;float:inline-end;width:100%;margin-inline-end:-104%}}

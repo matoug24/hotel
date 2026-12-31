@@ -1,0 +1,4 @@
+{% extends "guest/base.html" %}{% block content %}
+<section class="wrap band"><h1>{{ copy_for(room,'name') }}</h1>
+<p>{{ tr("One unit · highest eligible discount per date · extras excluded from discount","وحدة واحدة · أعلى خصم مؤهل لكل تاريخ · تستثنى الإضافات من الخصم") }}</p>
+{% include 'rate_record.html' %}</section>{% endblock %}

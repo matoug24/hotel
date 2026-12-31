@@ -1,0 +1,23 @@
+{% extends 'base_admin.html' %}
+{% block content %}
+<section class="container my-4">
+  <h2>{{ tr("Review reservation changes","مراجعة تغييرات الحجز") }}</h2>
+  <p>{{ fields.guest_name }} · {{ fields.session_type }} <bdi>{{ preview.start }} – {{ preview.end }}</bdi></p>
+  <table class="table">
+    <thead><tr><th>{{ preview.currency }}</th><th>{{ tr("Before","قبل") }}</th><th>{{ tr("After","بعد") }}</th></tr></thead>
+    {% for title in [tr('Total','الإجمالي'),tr('Discount','الخصم'),tr('Balance','المتبقي')] %}
+    <tr><th>{{ title }}</th><td>{{ preview.old[loop.index0] }}</td><td>{{ preview.new[loop.index0] }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if preview.length %}<p class="alert alert-warning">{{ tr('Outside permitted stay length','خارج حدود مدة الإقامة') }} · {{ preview.minimum }} – {{ preview.maximum }}</p>{% endif %}
+  {% if preview.capacity %}<p class="alert alert-warning">{{ tr('Guests exceed capacity','عدد الضيوف يتجاوز السعة') }} · {{ preview.guests }} / {{ preview.limit }}</p>{% endif %}
+  <form method="post">
+    {{ csrf_input(request) }}
+    {% for key,value in fields.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    {% if preview.excess|float>0 %}{% with excess=preview.excess %}{% include "settlement_fields.html" %}{% endwith %}{% endif %}
+    <input type="hidden" name="review_token" value="{{ preview.token }}">
+    <button class="btn btn-primary">{{ tr("Override limits and save","تجاوز الحدود والحفظ") if preview.length or preview.capacity else tr("Accept and save","موافقة وحفظ") }}</button>
+    <a class="btn btn-secondary" href="/{{ config.extension }}/admin/edit_booking/{{ preview.booking }}">{{ tr("Back","رجوع") }}</a>
+  </form>
+</section>
+{% endblock %}

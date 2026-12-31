@@ -1,0 +1,24 @@
+/* Midnight — cinema and brass */
+:root {color-scheme:dark; --paper:#111519; --ink:#f5eddf; --surface:#1c2227; --deep:#080b10; --accent:#edc889; --radius:2px}
+.identity svg,.kicker,.listing>small,.heading a,.lookup {color:var(--accent)}
+.action,.action:hover,.btn-success,.btn-success:hover,.btn-primary-custom,.btn-primary-custom:hover {background:var(--accent); color:#151414}
+.cover {color:white}
+.scenery:after {content:""; position:absolute; inset:0; background:linear-gradient(90deg,#08090ce6, #08090c88 70%,#08090c55)}
+[dir=rtl] .scenery:after {transform:scaleX(-1)}
+#search {background:var(--surface); border-top:3px solid var(--brand)}
+#search form {display:grid;grid-template-columns:minmax(0,1fr)}
+.content-card {border-color:#edc88950}
+.listing h3 {color:var(--accent)}
+.offer {border-color:#edc88950}
+.listings {grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr))}
+.fc .fc-multimonth {--fc-page-bg-color:var(--surface)}
+.form-control::placeholder {color:var(--muted)}
+@media(min-width:900px) {
+  .opening {display:grid; position:relative; min-height:650px; align-items:center; padding-block:52px; isolation:isolate}
+  .cover {position:static; isolation:auto; grid-area:1/1}
+  .intro {padding-inline-end:410px; padding-block:40px}
+  .intro h1 {font-size:clamp(3.6rem,5.8vw,6.4rem)}
+  #search {grid-area:1/1; margin-inline-end:max(6%,calc((100% - 1230px)/2));width:360px}
+  .intro .action {display:none}
+  .photo {aspect-ratio:1.3}
+}

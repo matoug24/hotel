@@ -1,0 +1,18 @@
+{% extends "base_admin.html" %}{% block content %}
+{% set root='/'+config.extension+'/admin' %}
+<main class="container py-3"><h1>{{ tr('Daily work','مهام اليوم') }}</h1>
+<nav class="d-flex gap-2 flex-wrap mb-3">
+{% for key,en,ar in [('today','Arrivals and departures','الوصول والمغادرة'),('holds','Unpaid holds by deadline','حجوزات مؤقتة حسب المهلة'),('overdue','Overdue departures','مغادرة متأخرة'),('inhouse','In house','النزلاء'),('balances','Unpaid balances','أرصدة مستحقة'),('upcoming','Upcoming and active','الحالية والقادمة')] if config.site_type!='hall' or key not in ['inhouse','overdue'] %}
+<a class="btn {{ 'btn-primary' if view==key else 'btn-outline-primary' }}" href="?view={{ key }}&day={{ day }}">{{ tr('Sessions','الفترات') if config.site_type=='hall' and key=='today' else tr(en,ar) }} · {{ counts[key] }}</a>{% endfor %}
+{% if user.role=='admin' %}<a class="btn btn-warning" href="{{ root }}/desk?kind=proof&state=open">{{ tr('Proofs','الإثباتات') }} · {{ proofs }}</a><a class="btn btn-warning" href="{{ root }}/desk?state=open&kind=changes">{{ tr('Changes and cancellations','التعديل والإلغاء') }} · {{ requests }}</a>{% endif %}
+<a class="btn btn-light" href="{{ root }}/desk?tab=units">{{ tr('Housekeeping','التنظيف') }}</a></nav>
+<form class="d-flex flex-wrap gap-2"><input type="hidden" name="view" value="{{ view }}">{% if view=='today' %}<label>{{ tr('Date','التاريخ') }} <input type="date" name="day" value="{{ day }}"></label>{% endif %}<input aria-label="{{ tr('Filter','بحث') }}" name="q" value="{{ q }}"><button class="btn btn-primary">{{ tr('Filter','بحث') }}</button></form>
+<p>{{ rows|length }} / {{ total }} · {{ tr('Tripoli time','توقيت طرابلس') }}</p>
+{% for b in rows %}<article class="card p-3 mb-2">
+<div><a href="{{ root }}/edit_booking/{{ b.id }}">{{ b.booking_code }} · {{ b.guest_name }}</a> · {{ status_label(b.closure_label) }} · {{ copy_for(b.room,'name') }} · {{ b.assigned_unit.label if b.assigned_unit }} · {{ b.guests_count }} {{ tr('guests','ضيوف') }}</div>
+<div><bdi>{{ b.check_in.strftime('%Y-%m-%d %H:%M') }} – {{ b.check_out.strftime('%Y-%m-%d %H:%M') }}</bdi>
+{% if config.site_type=='hall' and gap %} · {{ tr('Preparation until','التجهيز حتى') }} {{ (b.check_out+gap).strftime('%Y-%m-%d %H:%M') }}{% endif %}
+{% if b.status=='pending' %}<strong>{{ tr('Pay by','الدفع قبل') }} {{ deadline(b) }}</strong>{% elif b.status=='checked_in' and b.check_out<now %}<strong class="text-danger">{{ tr('Overdue','متأخر') }}</strong>{% endif %}
+· {{ tr('Balance','المتبقي') }} {{ b.total_price-b.deposit_amount }} {{ config.currency }}</div></article>{% endfor %}
+{% for num,label in [(page-1,tr('Previous','السابق')),(page+1,tr('Next','التالي'))] if num>0 and (num-1)*40<total %}<a class="btn btn-outline-primary" href="?view={{ view }}&day={{ day }}&q={{ q|urlencode }}&page={{ num }}">{{ label }}</a>{% endfor %}
+</main>{% endblock %}

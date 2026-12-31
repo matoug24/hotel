@@ -33,6 +33,18 @@ from localization import context
 router = APIRouter()
 
 
+def followup_config(extension, db, *, write=False):
+    query = db.query(models.SiteConfig).filter_by(extension=extension)
+    if write:
+        query = query.populate_existing().with_for_update()
+    site = query.first()
+    if not site:
+        raise HTTPException(404)
+    if write and site.suspended:
+        raise HTTPException(403, "Read-only reservation. الحجز للعرض فقط")
+    return site
+
+
 def phone(value):
     digits = "".join(str(int(c)) for c in (value or "") if c.isdecimal())
     if digits.startswith("00"):
@@ -95,7 +107,11 @@ def send_phone(
     purpose: str = Form(...),
     db: Session = Depends(get_db),
 ):
-    config = public_config(extension, db)
+    config = (
+        followup_config(extension, db)
+        if purpose == "manage"
+        else public_config(extension, db)
+    )
     number = phone(guest_phone)
     if (
         not config.options.get("verify")
@@ -164,7 +180,7 @@ def manage(request: Request, extension: str, db: Session = Depends(get_db)):
     return templates.TemplateResponse(
         request=request,
         name="manage.html",
-        context={"config": public_config(extension, db), "purpose": "manage"},
+        context={"config": followup_config(extension, db), "purpose": "manage"},
     )
 
 
@@ -180,22 +196,24 @@ def retrieve(
 ):
     from routers.public import issue_receipt
 
-    config = public_config(extension, db)
+    config = followup_config(extension, db)
     check_phone(request, config, guest_phone, otp, "manage")
-    booking = (
-        db.query(models.Booking)
-        .filter_by(site_config_id=config.id, booking_code=booking_code.upper().strip())
-        .first()
-    )
+    code = booking_code.upper().strip()
+    query = db.query(models.Booking).filter_by(site_config_id=config.id)
+    if code.startswith("GRP-"):
+        rows = query.filter_by(group_code=code).order_by(models.Booking.id).all()
+    else:
+        rows = query.filter_by(booking_code=code).all()
     if (
-        not booking
+        not rows
         or len(phone(guest_phone)) < 8
-        or not hmac.compare_digest(
-            phone_key(guest_phone), phone_key(booking.guest_phone)
+        or any(
+            not hmac.compare_digest(phone_key(guest_phone), phone_key(row.guest_phone))
+            for row in rows
         )
     ):
         raise HTTPException(404, "Check your booking code and phone")
-    return issue_receipt(request, config, [booking])
+    return issue_receipt(request, config, rows)
 
 
 def proof_image(upload):
@@ -226,7 +244,8 @@ def submit(
     request: Request,
     extension: str,
     receipt_id: str,
-    booking_id: int = Form(...),
+    booking_id: int = Form(0),
+    room_ids: list[int] = Form([]),
     kind: str = Form(...),
     details: str = Form("", max_length=1000),
     proof: UploadFile | None = File(None),
@@ -234,8 +253,50 @@ def submit(
 ):
     from routers.public import receipt_rows
 
-    config = public_config(extension, db)
+    config = followup_config(extension, db, write=True)
     allowed = receipt_rows(request, config, receipt_id, db)
+    if kind == "group_proof":
+        rows = [b for b in allowed if b.id in room_ids]
+        if (
+            len(rows) < 2
+            or len(rows) != len(room_ids)
+            or not rows[0].group_code
+            or any(b.group_code != rows[0].group_code for b in rows)
+        ):
+            raise HTTPException(
+                400, "Select at least two rooms from this group. اختر غرفتين على الأقل"
+            )
+        image = proof_image(proof)
+        batch = secrets.token_hex(16)
+        for index, b in enumerate(rows):
+            db.refresh(b, with_for_update=True)
+            if (
+                b.display_status not in ("pending", "confirmed")
+                or b.deposit_amount >= b.total_price
+                or any(a.kind == "proof" and a.result == "open" for a in b.actions)
+            ):
+                raise HTTPException(
+                    409,
+                    "Check room status or pending proof. تحقق من حالة الغرف والإثباتات",
+                )
+            db.add(
+                models.GuestAction(
+                    booking_id=b.id,
+                    kind="proof",
+                    batch=batch,
+                    image=image if index == 0 else None,
+                    text=b.group_code,
+                    original={"paid": str(b.deposit_amount), "version": b.version},
+                )
+            )
+            notifications.record(db.connection(), b, "proof")
+            log_activity(
+                db, config.id, "Guest", "Group proof", b.booking_code, b.group_code
+            )
+        db.commit()
+        return RedirectResponse(
+            f"{request.state.public_path}/receipt/{receipt_id}?sent=1", 303
+        )
     b = next((b for b in allowed if b.id == booking_id), None)
     if not b:
         raise HTTPException(404)
@@ -264,10 +325,16 @@ def submit(
         .first()
     ):
         raise HTTPException(409, "Invalid request")
+    if kind == "proof" and b.deposit_amount >= b.total_price:
+        raise HTTPException(409, "Already paid")
     image = proof_image(proof) if kind == "proof" else None
     db.add(
         models.GuestAction(
-            booking_id=b.id, kind=kind, text=details.strip(), image=image
+            booking_id=b.id,
+            kind=kind,
+            text=details.strip(),
+            image=image,
+            original=b.selection(),
         )
     )
     notifications.record(db.connection(), b, kind)

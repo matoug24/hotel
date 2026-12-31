@@ -70,7 +70,9 @@ Verify HTTPS, login, images, payment recording and admin alerts. Sign in at `/ow
 
 ## 4. Upgrade a listing to its own domain
 
-For a property already published at `libyanbooking.com/yasmine` the steps are as follows.
+In **Owner → Create New Site**, enter `yasmine` under **Platform link** for `libyanbooking.com/yasmine`. Leave **Custom domain** blank to keep that address, or enter `yasmine.com` and continue at step 2 after creation. New sites start offline. The property admin can check the address, add a contact number and enable publishing in **Settings** or **Site Settings**.
+
+For an existing property, start at step 1.
 
 1. In **Owner → Properties → Custom domain**, enter `yasmine.com` without a path. Click **Get DNS records**. Only owners can do this.
 2. At the customer's DNS provider, set the apex A record to this server's public address and the `_libyanbooking` TXT record to the generated proof. Some providers expect the short record name. Do not modify mail records. Avoid conflicting AAAA records or proxying the A record through a CDN. Check existing website traffic before moving the customer's apex.
@@ -106,3 +108,33 @@ Test a trusted completed backup with an independent empty database, an unused me
 Use an isolated staging instance with external delivery disabled and access restricted. Compare reservations, payment entries, proof images, uploads, activity and balances. Check the schema, sign-in and new bookings before switching traffic. Never start a restored notification worker against live credentials during a drill.
 
 See the [five-phase walkthrough](RELEASE.md) for provider configuration, mobile validation and operational checks.
+
+## Verify the release before enabling writes
+
+Use an empty export of the approved commit and a fresh Python environment. Keep real uploads and configuration outside Git. Install the database tools on the test host and set PG_BIN if needed. Run these checks with no inherited provider credentials or TEST_DATABASE_URL.
+
+```sh
+git archive --format=zip -o candidate.zip HEAD
+unzip candidate.zip -d candidate
+cd candidate
+python -m venv ../release-env
+. ../release-env/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m pip check
+python tests/run.py
+python tests/preview.py --check
+```
+
+On Windows use the interpreter under release-env/Scripts. The test runner creates temporary PostgreSQL databases for fresh installation, migration and independent recovery. The local preview generates synthetic image fixtures and binds only to loopback. It uses demo credentials and must never be exposed publicly. Run tests/rollback.py from the original Git checkout with baseline 23697ae available. It uses temporary databases only.
+
+For an existing installation freeze writes and stop background workers before taking the final database and media snapshot. Save the previous release, configuration and dependency versions. Verify the snapshot independently. Apply Alembic upgrades through f2a670dc9813 with a single migrator. Check the health route, correct property routing, guest lookup, payment totals, upload permissions and operator login before enabling a single worker. Keep outbound delivery disabled during rehearsal.
+
+If verification fails before reopening writes, stop the candidate, restore the frozen snapshot into a new empty database and media directory, then restart the previous release pointing at those copies. Match bookings, payments, proof images and balances before reopening. If writes resumed, preserve both versions and reconcile intervening transactions before any cutover. Never restore over the active database.
+
+## Owner checks
+
+The supplied systemd timer runs at 03:15 server time and catches missed runs on startup. The sample destination is /var/backups/libyanbooking. Both units must use the same BACKUP_STATUS_DIR under /var/lib/libyanbooking. Reload systemd after installing the updated units. Set BACKUP_DIRECTORY in the web service environment if the archive path changes. Verify the timer, latest service result and manifest independently. The owner dashboard reports failures, overdue runs and missing evidence. This is a dashboard warning only.
+
+The owner can preview records older than three calendar months under Subscriptions & support. Counts cover proof images, outbound messages, audit entries, unlinked image files and completed backup folders. Review dependencies and unresolved disputes before any separate disposal decision. No automatic deletion runs.
+
+The platform owner handles missed alerts. Review failed messages, reconcile the hold deadline and recorded payment, confirm current availability, and record manual follow-up. Escalate directly to the owner if unresolved. Rehearsals use simulated recipients only. Keep sales paused if payments, inventory or property isolation cannot be reconciled.

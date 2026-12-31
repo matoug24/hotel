@@ -1,0 +1,12 @@
+{% set eligible=[] %}
+{% for b in bookings if b.receipt_status in ('pending','confirmed') and b.total_price>b.deposit_amount and 'proof' not in (b.actions|selectattr('result','equalto','open')|map(attribute='kind')|list) %}{% set _=eligible.append(b) %}{% endfor %}
+{% if eligible|length>1 %}
+<details><summary>{{ tr("One transfer for multiple rooms","تحويل واحد لعدة غرف") }}</summary>
+<form method="post" action="{{ receipt_path }}/request" enctype="multipart/form-data">{{ csrf_input(request) }}
+<input type="hidden" name="kind" value="group_proof">
+<p>{{ tr("Select at least two rooms. Your hold deadline still applies while staff verify the transfer.","اختر غرفتين على الأقل. تبقى مهلة الدفع سارية أثناء مراجعة التحويل.") }}</p>
+{% for b in eligible %}<label class="d-block"><input type="checkbox" name="room_ids" value="{{ b.id }}"> {{ b.booking_code }} · {{ b.assigned_unit.label }} · {{ b.total_price-b.deposit_amount }} {{ config.currency }}</label>{% endfor %}
+<input class="form-control" type="file" name="proof" required accept="image/jpeg,image/png,image/webp">
+<button type="submit" class="btn btn-primary">{{ tr("Submit shared proof","إرسال الإثبات المشترك") }}</button>
+</form></details>
+{% endif %}

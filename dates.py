@@ -9,6 +9,19 @@ def get_current_time():
     return datetime.now(LIBYA_TZ)
 
 
+def payment_cutoff(config, start):
+    return LIBYA_TZ.localize(start) - timedelta(
+        minutes=(config.options or {}).get("cutoff_minutes", 0)
+    )
+
+
+def hold_deadline(config, start):
+    return min(
+        payment_cutoff(config, start),
+        get_current_time() + timedelta(hours=config.booking_expiration_hours or 24),
+    )
+
+
 def parse_hotel_datetimes(check_in, check_out, config=None):
     if (
         config
@@ -50,12 +63,13 @@ def booking_nights(start, end):
     return (end.date() - start.date()).days
 
 
-def validate_dates(config, start, end, *, public=True):
+def validate_dates(config, start, end, *, public=True, override_length=False):
     now = get_current_time().replace(tzinfo=None)
     if end <= start or (
         public
         and (
-            end <= now
+            payment_cutoff(config, start) <= LIBYA_TZ.localize(now)
+            or end <= now
             or start.date() < now.date()
             or start.date() > now.date() + timedelta(days=365)
         )
@@ -71,9 +85,7 @@ def validate_dates(config, start, end, *, public=True):
     ):
         if public and start <= now:
             raise ValueError("Day rental already started")
-    elif (
-        not ((config.options or {}).get("minimum", 1) if public else 1)
-        <= booking_nights(start, end)
-        <= (config.max_booking_days or 10)
-    ):
+    elif not override_length and not (
+        (config.options or {}).get("minimum", 1) if public else 1
+    ) <= booking_nights(start, end) <= (config.max_booking_days or 10):
         raise ValueError("Invalid length of stay")

@@ -1,14 +1,15 @@
-{% extends "base_public.html" %}
+{% set page_kind="booking" %}
+{% extends "guest/base.html" %}
 {% block content %}
 <div class="container section-padding">
     <div class="row justify-content-center">
-        <div class="col-md-6">
+        <div class="col-md-8">
             <div class="content-card p-4">
                 <h3 class="section-title text-start mb-4">{{ tr("Reserve this venue", "تأكيد حجز القاعة") }}</h3>
                 
                 <div class="d-flex align-items-center mb-4 bg-light p-3 rounded">
                     {% if room.images %}
-                    <img src="{{ room.images[0].image_url }}" class="rounded me-3" style="width: 80px; height: 80px; object-fit: cover;">
+                    <img src="{{ website.room_images(room,design)[0].image_url }}" class="rounded me-3" style="width: 80px; height: 80px; object-fit: cover;">
                     {% endif %}
                     <div>
                         <h5 class="fw-bold mb-1">{{ copy_for(room,'name') }}</h5>
@@ -20,7 +21,7 @@
                 <div class="alert alert-danger">{{ message(error) }}</div>
                 {% endif %}
 
-                <form action="{{ public_path }}/book/confirm" method="post" id="bookingForm">{{ csrf_input(request) }}<input type="hidden" name="request_key" value="{{ request_key }}">
+                <form action="{{ public_path }}/book/confirm" method="post" id="bookingForm" data-session="{{ room.session_type }}">{{ csrf_input(request) }}<input type="hidden" name="request_key" value="{{ request_key }}">
                     <input type="hidden" name="room_id" value="{{ room.id }}">
                     <input type="hidden" name="extension" value="{{ config.extension }}">
                     <input type="hidden" name="check_in" value="{{ check_in }}">
@@ -39,39 +40,32 @@
 
                     <hr>
 
+                    <h4 class="step">{{ tr("Guest details","بيانات الضيف") }}</h4>
                     <div class="mb-3">
-                        <label class="form-label fw-bold">{{ tr("Full name", "الاسم الكامل (صاحب الحجز)") }}</label>
-                        <input type="text" name="guest_name" maxlength="120" value="{{ guest.name }}" class="form-control" required placeholder="{{ tr("Guest name", "الاسم الثلاثي") }}">
+                        <label for="guest_name" class="form-label fw-bold">{{ tr("Full name", "الاسم الكامل (صاحب الحجز)") }}</label>
+                        <input id="guest_name" autocomplete="name" type="text" name="guest_name" maxlength="120" value="{{ guest.name }}" class="form-control" required placeholder="{{ tr("Guest name", "الاسم الثلاثي") }}">
                     </div>
                     <div class="mb-3">
-                        <label class="form-label fw-bold">{{ tr("Phone", "رقم الهاتف") }}</label>
-                        <input type="text" name="guest_phone" value="{{ guest.phone }}" maxlength="32" required class="form-control" placeholder="09XXXXXXXX">
+                        <label for="guest_phone" class="form-label fw-bold">{{ tr("Phone", "رقم الهاتف") }}</label>
+                        <input id="guest_phone" autocomplete="tel" type="tel" name="guest_phone" value="{{ guest.phone }}" maxlength="32" required class="form-control" placeholder="09XXXXXXXX">
                     </div>
                     <div class="mb-4">
-                        <label class="form-label fw-bold">{{ tr("Email (optional)", "البريد الإلكتروني (اختياري)") }}</label>
-                        <input type="email" name="guest_email" value="{{ guest.email or '' }}" class="form-control">
+                        <label for="guest_email" class="form-label fw-bold">{{ tr("Email (optional)", "البريد الإلكتروني (اختياري)") }}</label>
+                        <input id="guest_email" autocomplete="email" type="email" name="guest_email" value="{{ guest.email or '' }}" class="form-control">
                     </div>
 
-                    <label>{{ tr("Guests", "عدد الضيوف") }}</label><input class="form-control mb-3" type="number" name="guests_count" value="{{ prefill_guests }}" min="1" max="{{ room.capacity }}" required>
+                    <label for="guests_count">{{ tr("Guests", "عدد الضيوف") }}</label><input id="guests_count" class="form-control mb-3" type="number" name="guests_count" value="{{ prefill_guests }}" min="1" max="{{ room.capacity }}" required>
 
-                    <p>{{ tr("Your reservation is held for","نحتفظ بحجزك لمدة") }} {{ config.booking_expiration_hours }} {{ tr("hours. Pay the property directly for final confirmation.","ساعة. ادفع للمنشأة مباشرة لاحجز مؤقتاً نهائياً.") }}</p>
-                    {% include 'payment_terms.html' %}<button type="submit" class="btn btn-success w-100 py-3 fw-bold shadow-sm">{{ tr("Hold reservation", "احجز مؤقتاً") }}</button>
+                    <h4 class="step">{{ tr("Payment & hold","الدفع والحجز المؤقت") }}</h4>
+                    <p>{{ tr("Maximum hold, subject to the payment cutoff","الحد الأقصى للحجز المؤقت حسب مهلة الدفع") }} {{ config.booking_expiration_hours }} {{ tr("hours. Pay the property directly for final confirmation.","ساعة. ادفع للمنشأة مباشرة لتأكيد الحجز نهائياً.") }}</p>
+                    {% include 'payment_terms.html' %}<p role="alert" id="bookingError"></p><button type="submit" class="btn btn-success w-100 py-3 fw-bold shadow-sm">{{ tr("Hold reservation", "احجز مؤقتاً") }}</button>
                     <div class="text-center mt-3">
                         <a href="{{ public_path or '/' }}" class="text-muted small text-decoration-none">{{ tr("Cancel and return", "إلغاء والعودة") }}</a>
                     </div>
                 </form>
-<script>
-let seq=0;
-document.querySelectorAll('[name=services]').forEach(el=>el.addEventListener('change',async()=>{
- const id=++seq,fd=new FormData();
- for(const key of ['csrf_token','room_id','check_in','check_out','services'])new FormData(el.form).getAll(key).forEach(v=>fd.append(key,v));
- const resp=await fetch('{{ public_path }}/api/calculate_price',{method:'POST',body:fd});
- const quote=await resp.json();
- if(seq==id){document.getElementById('hallPrice').textContent=quote.total||'—';const due=document.getElementById('minimumDue');if(due)due.textContent=quote.required||'—';}
-}));
-</script>
             </div>
         </div>
+        {% include "guest/summary.html" %}
     </div>
 </div>
 {% endblock %}

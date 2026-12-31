@@ -1,0 +1,25 @@
+{% set photos = hero_images|list %}
+{% for space in rooms %}{% set _=photos.extend(website.room_images(space,design)) %}{% endfor %}
+{% set covers=[] %}
+{% for photo in photos if not hero_images or photo in hero_images and photo_info.get(photo.id|string,{}).get('group','cover')=='cover' %}{% set _=covers.append(photo) %}{% endfor %}
+<div class="opening {{ 'full-cover' if design.fullscreen and covers }}">
+  <div class="cover">
+    {% include "guest/cover.html" %}
+    <div class="intro">
+      {% if address and 'location' not in hidden %}<div class="kicker">{{ address }}</div>{% endif %}
+      <h1>{{ name }}</h1>
+      {% if copy_for(config,'highlights') %}<p>{{ copy_for(config,'highlights') }}</p>{% endif %}
+      <div class="actions">
+        <a class="action" href="#search">{{ tr('Plan your event','خطط لمناسبتك') if hall else tr('Plan your stay','خطط لإقامتك') }} ↓</a>
+        {% if photos %}<button class="gallery-link" data-open="gallery">{{ tr('View all photos','عرض جميع الصور') }} ({{ photos|length }})</button>{% endif %}
+      </div>
+    </div>
+  </div>
+  <section id="search">
+    {% if error %}<div role="alert" class="alert alert-danger">{{ message(error) }}</div>{% endif %}
+    {% if not hall and opts.minimum|default(1)>1 %}<p>{{ tr("Minimum nights","الحد الأدنى لليالي") }} {{ opts.minimum }}</p>{% endif %}
+    {% include "guest/search.html" %}
+  </section>
+</div>
+{% include "guest/gallery.html" %}
+{% include "guest/sections.html" %}

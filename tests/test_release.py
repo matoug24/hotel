@@ -124,7 +124,8 @@ class Release(unittest.TestCase):
         self.assertEqual(
             post(self.owner, "/owner/plan", **data, suspended="true").status_code, 303
         )
-        self.assertEqual(client().get("/shore/manage").status_code, 404)
+        self.assertEqual(client().get("/shore/manage").status_code, 200)
+        self.assertEqual(self.request(86)[1].status_code, 404)
         self.assertEqual(self.admin.get("/shore/admin").status_code, 200)
         self.assertEqual(post(self.owner, "/owner/plan", **data).status_code, 303)
         self.assertEqual(client().get("/shore/manage").status_code, 200)
@@ -624,7 +625,14 @@ class Release(unittest.TestCase):
                 ).status_code,
                 expected,
             )
-        self.assertEqual(post(self.admin, review, result="accepted").status_code, 303)
+        with SessionLocal() as db:
+            payment_id = db.query(m.Payment).filter_by(booking_id=bid).one().id
+        self.assertEqual(
+            post(
+                self.admin, review, result="accepted", payment_id=payment_id
+            ).status_code,
+            303,
+        )
         self.assertIn("Accepted", c.get(receipt + "?lang=en").text)
         self.assertEqual(
             post(
@@ -633,7 +641,19 @@ class Release(unittest.TestCase):
                 version=2,
                 guest_name="Guest",
                 status="cancelled",
-                deposit="0",
+                deposit="62.500",
+                refundable="62.500",
+            ).status_code,
+            303,
+        )
+        self.assertEqual(
+            post(
+                self.admin,
+                path,
+                version=3,
+                guest_name="Guest",
+                status="cancelled",
+                refund_payment="62.500",
             ).status_code,
             303,
         )
@@ -681,6 +701,10 @@ class Release(unittest.TestCase):
 
     def test_rate_addons(self):
         c = client()
+        with SessionLocal() as db:
+            revision = db.get(m.RoomType, self.room).config.options.get(
+                "editor_revision", ""
+            )
         post(
             self.admin,
             "/shore/admin/design",
@@ -689,6 +713,7 @@ class Release(unittest.TestCase):
             service_ar_1="إفطار",
             service_en_1="Breakfast",
             service_price_1="12.500",
+            revision=revision,
         )
         c.get("/shore?lang=en")
         payload = dict(

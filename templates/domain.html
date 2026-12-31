@@ -1,16 +1,17 @@
 <div id="domain-{{ c.id }}" style="min-width:225px">
-<a href="/{{ c.extension }}" target="_blank" rel="noopener" dir="ltr">/{{ c.extension }}</a>
+<div class="small text-muted">{{ tr("Platform link","رابط المنصة") }}</div>
+<a href="/{{ c.extension }}" target="_blank" rel="noopener" dir="ltr" class="text-break">{{ platform }}/{{ c.extension }}</a>
 {% if c.domain_state in ['verified','active'] %}
 <br><a href="https://{{ c.custom_domain }}/" dir="ltr" target="_blank" rel="noopener">{{ c.custom_domain }} ↗</a>
-<span class="badge bg-{{ 'success' if c.domain_state=='active' else 'secondary' }}">{{ tr("Live","فعال") if c.domain_state=='active' else tr("Preview","معاينة") }}</span>
+<span class="badge bg-{{ 'success' if c.domain_state=='active' else 'secondary' }}">{{ tr("Primary","رئيسي") if c.domain_state=='active' else tr("Preview","معاينة") }}</span>
 {% endif %}
-<details class="mt-2" {% if c.domain_state in ['pending','verified'] %}open{% endif %}>
-<summary>{{ tr("Custom domain","نطاق مخصص") }}</summary>
+<div class="mt-2 fw-semibold">{{ tr("Custom domain","نطاق مخصص") }}</div>
+{% if c.billing.get('domain', true) or c.custom_domain %}
 <form class="small mt-2 text-wrap" action="/owner/domain" method="post" style="max-width:310px;overflow-wrap:anywhere">
 {{ csrf_input(request) }}
 <input type="hidden" name="config_id" value="{{ c.id }}">
 {% if not c.custom_domain %}
-<input name="domain" class="form-control form-control-sm mb-2" dir="ltr" placeholder="yasmine.com" aria-label="{{ tr('Domain','النطاق') }}" required maxlength="235">
+<input name="domain" class="form-control form-control-sm mb-2" dir="ltr" placeholder="besthall.com" aria-label="{{ tr('Domain','النطاق') }}" required maxlength="235">
 <button name="action" value="connect" class="btn btn-sm btn-primary">{{ tr("Get DNS records","عرض سجلات DNS") }}</button>
 {% else %}
 <input type="hidden" name="domain" value="{{ c.custom_domain }}">
@@ -25,4 +26,8 @@
 {% else %}<p>{{ tr("The original listing redirects here. Staff keep their existing login.","يتم تحويل الرابط الأصلي إلى هذا النطاق. يبقى دخول الموظفين كما هو.") }}</p>{% endif %}
 <button class="btn btn-sm btn-outline-danger mt-2" name="action" value="disconnect" onclick="return confirm('{{ tr("Remove domain and use original link?","إلغاء النطاق والعودة للرابط الأصلي؟") }}')">{{ tr("Disconnect","فصل النطاق") }}</button>
 {% endif %}
-</form></details></div>
+</form>
+{% else %}
+<a href="/owner/business">{{ tr("Enable in subscriptions","فعّل الميزة من الاشتراكات") }}</a>
+{% endif %}
+</div>

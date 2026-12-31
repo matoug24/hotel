@@ -97,6 +97,34 @@ class Launch(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         return r
 
+    def test_website_address_setup(self):
+        page = self.owner.get("/owner?lang=en").text
+        self.assertIn('id="new-domain"', page)
+        self.assertIn("libyanbooking.com/palm", page)
+        data = dict(
+            site_type="hall",
+            name="Best Hall",
+            admin_pass="mobile-admin",
+            user_pass="mobile-staff",
+        )
+        for slug, domain, expected in [
+            ("besthall", "https://besthall.example", "error"),
+            ("besthall", "BestHall.Example", "#domain-"),
+            ("anotherhall", "besthall.example", "error"),
+        ]:
+            result = post(
+                self.owner, "/owner/create_site", extension=slug, domain=domain, **data
+            )
+            self.assertIn(expected, result.headers["location"])
+        self.assertIn("_libyanbooking.besthall.example", self.owner.get("/owner").text)
+        admin = login("besthall", "besthall_ad", "mobile-admin")
+        page = admin.get("/besthall/admin").text
+        self.assertIn("libyanbooking.com/besthall", page)
+        self.assertIn("besthall.example", page)
+        self.assertEqual(
+            client().get("/", headers={"host": "besthall.example"}).status_code, 400
+        )
+
     @patch("domains.PUBLIC_IPV4", "192.0.2.5")
     @patch("domains.check_dns")
     def test_domains(self, dns):
@@ -148,6 +176,7 @@ class Launch(unittest.TestCase):
         ]:
             self.assertEqual(c.get(path).status_code, 404)
         self.assertIn("success", change("activate").headers["location"])
+        self.assertIn("https://palm.example/", self.admin.get("/palm/admin").text)
         self.assertEqual(
             client().get("/palm?lang=en").headers["location"],
             "https://palm.example/?lang=en",
@@ -216,6 +245,9 @@ class Launch(unittest.TestCase):
         b = screen["bookings"][0]
         path = API + f"/bookings/{b['id']}"
         b.update(slot="Evening", status="confirmed", paid="100.000")
+        review = c.post(path, json=b).json()["review"]
+        self.assertEqual(c.get(path).json()["slot"], "Morning")
+        b["review_token"] = review["token"]
         self.assertEqual(c.post(path, json=b).status_code, 200)
         self.assertEqual(c.get(path).json()["slot"], "Evening")
         self.assertNotEqual(c.get(API + "/dashboard").json()["balance"], "0.000 LYD")
@@ -274,14 +306,24 @@ class Launch(unittest.TestCase):
         b = c.get(path).json()
         self.assertEqual(b["remaining"], "75.250")
         b.update(start=day(93), end=day(95))
+        review = c.post(path, json=b).json()["review"]
+        self.assertEqual(review["old"], ["100.250", "0.000", "75.250"])
+        self.assertEqual(review["new"], ["200.500", "0.000", "175.500"])
+        b["review_token"] = review["token"]
         self.assertEqual(c.post(path, json=b).status_code, 200)
         b = c.get(path).json()
         self.assertEqual(b["total"], "200.500")
         b.update(status="cancelled")
         self.assertEqual(c.post(path, json=b).status_code, 400)
-        b.update(paid="0")
+        b.update(refundable="20", fee_reason="Cancellation fee")
         self.assertEqual(c.post(path, json=b).status_code, 200)
-        self.assertEqual(c.get(path).json()["status"], "cancelled")
+        b = c.get(path).json()
+        self.assertEqual(b["status"], "cancelled")
+        self.assertEqual(b["refund_due"], "20.000")
+        self.assertEqual(b["retained_fee"], "5.000")
+        b.update(refund_payment="8")
+        self.assertEqual(c.post(path, json=b).status_code, 200)
+        self.assertEqual(c.get(path).json()["refund_due"], "12.000")
         self.assertEqual(c.post(API + "/logout", json={}).status_code, 200)
         self.assertEqual(c.get(path).status_code, 401)
         with SessionLocal() as db:

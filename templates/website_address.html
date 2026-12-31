@@ -1,0 +1,16 @@
+<div class="mt-3 text-break">
+    <strong>{{ tr("Website address", "عنوان الموقع") }}</strong>
+    {% if config.domain_state == 'active' %}
+        <a dir="ltr" href="https://{{ config.custom_domain }}/" target="_blank" rel="noopener">{{ config.custom_domain }}</a>
+        <div class="small">{{ tr("Redirects from", "يُحوّل الزوار من") }} <bdi>{{ platform }}/{{ config.extension }}</bdi></div>
+    {% else %}
+        <a dir="ltr" href="/{{ config.extension }}" target="_blank" rel="noopener">{{ platform }}/{{ config.extension }}</a>
+        <div class="small">
+        {% if config.custom_domain %}
+            <bdi>{{ config.custom_domain }}</bdi> · {{ tr("Waiting for the platform owner to activate this domain.", "بانتظار تفعيل النطاق من مالك المنصة.") }}
+        {% else %}
+            {{ tr("To use your own domain (e.g. besthall.com), contact the platform owner.", "لاستخدام نطاقك الخاص مثل besthall.com، تواصل مع مالك المنصة.") }}
+        {% endif %}
+        </div>
+    {% endif %}
+</div>

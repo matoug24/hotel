@@ -29,3 +29,5 @@ review/
 DerivedData/
 *.ipa
 *.xcarchive/
+
+.backup-status/

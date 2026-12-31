@@ -1,0 +1,68 @@
+<section class="wrap band receipt" data-property="{{ name }}" data-address="{{ address }}" data-contact="{{ [config.contact_phone,config.contact_email]|select|join(' · ') }}" data-copied="{{ tr('Details copied','تم نسخ التفاصيل') }}">
+  {% if config.images %}<img class="voucher-cover" src="{{ config.images[0].image_url }}" alt="{{ name }}">{% endif %}
+  <script defer src="/static/voucher.js"></script>
+  <div class="heading">
+    <h1>{% if bookings|length>1 %}{{ tr('Group reservation status','حالة حجز المجموعة') }}{% else %}{{ tr('Your reservation is on hold','تم حجز موعدك مؤقتاً') if pending else tr('Reservation status','حالة الحجز') }}{% endif %}</h1>
+    {% if config.contact_phone %}<a dir="ltr" href="tel:{{ config.contact_phone }}">{{ config.contact_phone }}</a>{% endif %}
+  </div>
+  {% if config.suspended %}<p role="status">{{ tr("Read-only access. Contact the property about existing reservations.","متابعة للعرض فقط. تواصل مع المنشأة بخصوص الحجوزات القائمة.") }}</p>{% endif %}
+  {% if bookings|length>1 and bookings[0].group_code %}
+    <div class="content-card p-3">
+      <strong>{{ tr("Group reference","رمز المجموعة") }} · <bdi>{{ bookings[0].group_code }}</bdi></strong>
+      <p>{{ tr("Rooms","الغرف") }} {{ bookings|length }} · {{ tr("Confirmed","مؤكد") }} {{ bookings|selectattr('receipt_status','equalto','confirmed')|list|length }} · {{ tr("On hold","مؤقت") }} {{ bookings|selectattr('receipt_status','equalto','pending')|list|length }}</p>
+      {% if not config.suspended %}{% include 'guest/group_proof.html' %}{% endif %}
+    </div>
+  {% endif %}
+  {% if pending and not config.suspended %}
+  <div class="deadline">
+    <div data-due>{{ tr('Payment deadline in Tripoli','مهلة الدفع بتوقيت طرابلس') }}<strong><bdi>{{ deadline(pending) }}</bdi></strong></div>
+    <div>{{ tr('Pay the property directly before this deadline. Unpaid reservations expire automatically.','ادفع مباشرة للمنشأة قبل انتهاء المهلة. يُلغى الحجز غير المدفوع تلقائياً.') }}</div>
+    <strong dir="ltr" data-countdown="{{ remaining_seconds }}" data-expired="{{ tr('Deadline reached. Refresh your status.','انتهت المهلة. حدّث حالة الحجز.') }}"></strong>
+  </div>
+  <p class="lines">{{ copy_for(config,'booking_success_message') }}</p>
+  {% endif %}
+  {% for b in bookings %}
+  <section class="content-card p-4" data-booking="{{ b.booking_code }}" data-space="{{ copy_for(b.room,'name') }}" data-status="{{ status_label(b.closure_label) }}" data-start="{{ b.calendar_start }}" data-end="{{ b.calendar_end }}" data-dates="{{ b.check_in.strftime('%Y-%m-%d %H:%M') }} – {{ b.check_out.strftime('%Y-%m-%d %H:%M') }}" data-calendar-status="{{ 'CONFIRMED' if b.receipt_status=='confirmed' else 'TENTATIVE' }}">
+    <div class="heading">
+      <div>{{ tr('Reservation number','رقم الحجز') }}<h2 dir="ltr">{{ b.booking_code }}</h2></div>
+      <strong>{{ tr('Status','الحالة') }} · {{ status_label(b.closure_label) }}</strong>
+    </div>
+    {% if b.receipt_status=='confirmed' %}<p>{{ tr("Booking secured. The property confirmed your reservation.","حجزك مؤكد من المنشأة.") }}</p>
+    {% elif b.receipt_status=='pending' and not config.suspended %}<p>{{ tr("On hold until the property confirms payment. Pay by","الحجز مؤقت حتى تؤكد المنشأة الدفع. آخر موعد للدفع") }} <bdi>{{ deadline(b) }}</bdi> · {{ tr('Tripoli','طرابلس') }}</p>{% endif %}
+    <dl>
+      {% if bookings|length>1 and b.group_code %}<div><dt>{{ tr("Group reference","رمز المجموعة") }}</dt><dd>{{ b.group_code }}</dd></div>{% endif %}
+      {% if b.receipt_status=='pending' %}<div data-room-due><dt>{{ tr("Deadline · Tripoli","المهلة بتوقيت طرابلس") }}</dt><dd>{{ deadline(b) }}</dd></div>{% endif %}
+      <div><dt>{{ tr('Guest','الضيف') }}</dt><dd>{{ b.guest_name }}</dd></div>
+      <div><dt>{{ tr('Selection','الخيار') }}</dt><dd>{{ copy_for(b.room,'name') }}{% if b.assigned_unit %} · {{ tr('Unit','الوحدة') }} {{ b.assigned_unit.label }}{% endif %}</dd></div>
+      <div><dt>{{ tr('Start','البداية') }}</dt><dd><bdi>{{ b.check_in.strftime('%Y-%m-%d %H:%M') }}</bdi></dd></div>
+      <div><dt>{{ tr('End','النهاية') }}</dt><dd><bdi>{{ b.check_out.strftime('%Y-%m-%d %H:%M') }}</bdi></dd></div>
+      <div><dt>{{ tr('Guests','الضيوف') }}</dt><dd>{{ b.guests_count }}</dd></div>
+      {% if b.terms.discount and b.terms.discount|float>0 %}<div><dt>{{ tr("Online discount","خصم إلكتروني") }}</dt><dd>−{{ b.terms.discount }} {{ config.currency }}</dd></div>{% endif %}
+      <div><dt>{{ tr('Total','الإجمالي') }}</dt><dd>{{ b.total_price }} {{ config.currency }}</dd></div>
+      {% if b.terms.settlements %}
+      {% for label,amount in [(tr('Received before refunds','المقبوض قبل الاسترداد'),b.net_received+b.refund_paid),(tr('Retained fee','رسوم محتجزة'),b.retained_fee),(tr('Refunded','المسترد'),b.refund_paid),(tr('Refund due','المتبقي للاسترداد'),b.refund_due),(tr('Net received','صافي المقبوض'),b.net_received)] %}
+      <div><dt>{{ label }}</dt><dd>{{ amount }} {{ config.currency }}</dd></div>
+      {% endfor %}
+      {% endif %}
+      <div><dt>{{ tr('Applied to booking','المدفوع للحجز') if b.terms.settlements else tr('Received','المقبوض') }}</dt><dd>{{ b.deposit_amount }} {{ config.currency }}</dd></div>
+      {% if b.balance_due is not none %}<div><dt>{{ tr('Balance','المتبقي') }}</dt><dd>{{ b.balance_due }} {{ config.currency }}</dd></div>{% endif %}
+      {% for entry in b.terms.get("settlements",[]) if entry.fee|float>0 %}<div><dt>{{ tr("Fee reason","سبب الرسوم") }} · {{ entry.fee }} {{ config.currency }}</dt><dd>{{ entry.reason }}</dd></div>{% endfor %}
+    </dl>
+    {% if b.receipt_status in ('pending','confirmed') %}<button type="button" class="lookup" data-calendar>{{ tr('Add to calendar','إضافة للتقويم') }}</button>{% endif %}
+    {% include 'followup.html' %}
+  </section>
+  {% endfor %}
+  <div class="offer">
+    <strong>{{ tr('Active total','إجمالي الحجوزات السارية') }} · {{ config.currency }} {{ total_cost }}</strong>
+    <a class="action" href="{{ receipt_path }}">{{ tr('Check reservation status','متابعة حالة الحجز') }}</a>
+  </div>
+  <div class="actions no-print">
+    <button class="action" data-pdf>{{ tr('Download voucher','تنزيل قسيمة الحجز') }} · PDF</button>
+    <button class="lookup" data-print>{{ tr('Print','طباعة') }}</button>
+    <button class="lookup" data-share>{{ tr('Share dates & location','مشاركة الموعد والموقع') }}</button>
+    {% if address or config.map_url %}<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query={{ (address or name)|urlencode }}">{{ tr('Google Maps','خرائط جوجل') }}</a>{% endif %}
+    <span role="status" data-feedback></span>
+  </div>
+  <p>{{ tr('Save this link in this browser or use My booking with your code and phone.','احفظ رابط المتابعة هنا أو استخدم حجزي مع رقم الحجز والهاتف.') }}</p>
+  <a class="gallery-link" href="{{ home }}">{{ tr('Back to property','العودة للرئيسية') }}</a>
+</section>

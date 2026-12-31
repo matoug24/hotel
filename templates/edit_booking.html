@@ -6,8 +6,23 @@
         <div><a href="/{{ config.extension }}/admin/invoice/{{ booking.id }}" target="_blank" class="btn btn-info text-white me-2"><i class="bi bi-printer"></i> {{ tr("Invoice", "فاتورة") }}</a><a href="/{{ config.extension }}/admin" class="btn btn-secondary">{{ tr("Back", "رجوع") }}</a></div>
     </div>
     {% for service in booking.terms.get('services',[]) %}<p>{{ tr("Included extra","خدمة مشمولة") }} · {{ service[lang] }} · {{ service.price }} {{ config.currency }}</p>{% endfor %}{% if booking.status=='pending' %}<div class="alert alert-info">{{ tr("Minimum payment to confirm","الحد الأدنى لتأكيد الحجز") }} · {{ minimum_payment(booking.terms,booking.total_price,config.currency) }} {{ config.currency }} · {{ deadline(booking) }}</div>{% endif %}
+    {% if user.role=='admin' %}{% for a in booking.actions if a.kind=='proof' and not a.batch and a.result=='open' %}
+    <details {{ 'open' if request.query_params.get('review')==a.id|string }}><summary>{{ tr("Review payment proof","مراجعة إثبات الدفع") }}</summary><img style="max-width:100%;max-height:360px" src="/{{ config.extension }}/admin/proof/{{ a.id }}" alt="{{ tr('Payment proof','إثبات الدفع') }}"></details>{% endfor %}{% endif %}
+    {% include "settlement.html" %}
+    {% if booking.display_status in ('cancelled','expired') %}<p>{{ status_label(booking.closure_label) }}</p>
+    {% elif booking.status=='checked_out' %}
+    <p>{{ tr('Outstanding debt','دين مستحق') }} · {{ balance }} {{ config.currency }} · {{ booking.terms.debt_reason }} · {{ booking.terms.debt_staff }}</p>
+    {% if balance>0 and user.role=='admin' %}
+    <form method="post">{{ csrf_input(request) }}
+      {% for key,val in [('version',booking.version),('guest_name',booking.guest_name),('status',booking.status),('check_in',booking.check_in.date()),('check_out',booking.check_out.date())] %}<input type="hidden" name="{{ key }}" value="{{ val }}">{% endfor %}
+      <label>{{ tr('Total received including this payment','إجمالي المقبوض شاملاً الدفعة الحالية') }}<input type="number" name="deposit" value="{{ booking.deposit_amount }}" step="0.001" min="{{ booking.deposit_amount }}" max="{{ booking.total_price }}" required></label>
+      <button class="btn btn-primary">{{ tr('Record payment','تسجيل دفعة') }}</button>
+    </form>
+    {% endif %}
+    {% else %}
     <div class="card shadow p-4">
-        <form action="/{{ config.extension }}/admin/edit_booking/{{ booking.id }}" method="post">{{ csrf_input(request) }}
+        {% if booking.status=='checked_in' %}<label>{{ tr("Reason required for checkout with debt","سبب المغادرة برصيد مستحق مطلوب") }}<input name="debt_reason" form="editStay" class="form-control" maxlength="500"></label>{% endif %}
+        <form id="editStay" action="/{{ config.extension }}/admin/edit_booking/{{ booking.id }}" method="post">{{ csrf_input(request) }}
         {% if booking %}<input type="hidden" name="version" value="{{ booking.version }}">
         {% if booking.status=="pending" %}<div class="alert alert-warning">{{ tr("Payment deadline", "مهلة الدفع بتوقيت طرابلس") }} <b>{{ deadline(booking) }}</b></div>{% endif %}
         <p>{{ booking.guests_count }} {{ tr("guests","ضيوف") }}</p>{% endif %}
@@ -45,9 +60,11 @@
                 </div>
             </div>
 
+            {% include "cancel_refund.html" %}
             <button class="btn btn-primary w-100">{{ tr("Save Changes", "حفظ التغييرات") }}</button>
         </form>
 
     </div>
 </div>
+{% endif %}
 {% endblock %}

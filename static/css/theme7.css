@@ -1,0 +1,22 @@
+/* Terracotta — asymmetric editorial spreads */
+:root {--paper:#fbf4e8; --ink:#452a20; --deep:#552d23; --accent:#a44026; --surface:#fffaf1; --radius:0px}
+.identity {font-style:italic}
+.intro .kicker,.heading a {color:var(--accent)}
+.intro h1:lang(en) {font-style:italic; letter-spacing:-.045em}
+.scenery {position:relative; height:360px}
+#search {border-block:1px solid var(--line); box-shadow:none; background:none; padding-inline:0}
+.listings article {background:none; border-bottom:1px solid var(--line)}
+.listing {padding-inline:0}
+.content-card {border-top:5px solid var(--brand); box-shadow:none}
+@media(min-width:850px) {
+  .cover {display:grid; grid-template-columns:45% 55%; width:var(--width); margin:50px auto}
+  .intro {grid-area:1/1; margin:0; align-self:center; padding-block:44px}
+  .intro h1 {font-size:clamp(3.2rem,5.5vw,6rem)}
+  .scenery {height:auto; min-height:510px}
+  .scenery img {position:absolute; border-start-start-radius:46%}
+  .listings {grid-template-columns:100%;gap:40px}
+  article {display:grid;grid-template-columns:1fr 1fr; align-items:center; gap:6%; padding-bottom:40px}
+  article:nth-child(even) .photo {order:2}
+  .listing h3 {font-size:2.6rem}
+  .booking .row.justify-content-center {flex-direction:row-reverse}
+}

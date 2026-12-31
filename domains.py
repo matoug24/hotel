@@ -27,7 +27,7 @@ HOSTS = {
 }
 PUBLIC_IPV4 = os.getenv("PUBLIC_IPV4", "").strip()
 PUBLIC_PATH = re.compile(
-    r"/(?:search|search_hall|book/(?:[0-9]+|confirm)|api/(?:calendar_events|calculate_price)|manage|verify-phone|receipt/[a-f0-9]{32}(?:/request)?)?"
+    r"/(?:search|search_hall|space/[0-9]+|book/(?:[0-9]+|confirm)|api/(?:calendar_events|calculate_price)|manage|verify-phone|receipt/[a-f0-9]{32}(?:/request)?)?"
 )
 
 
@@ -43,6 +43,15 @@ def valid_domain(name):
         and len(labels[-1]) >= 2
         and all(re.fullmatch("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", p) for p in labels)
     )
+
+
+def connect_domain(site, domain):
+    if site.custom_domain or not valid_domain(domain):
+        return False
+    site.custom_domain = domain
+    site.domain_key = "libyanbooking-" + secrets.token_hex(20)
+    site.domain_state = "pending"
+    return True
 
 
 def mapped_slug(host):
@@ -94,6 +103,7 @@ class ListingHosts:
 def listing_context(request: Request, extension: str, db: Session = Depends(get_db)):
     row = (
         db.query(
+            SiteConfig.hotel_name, SiteConfig.english, SiteConfig.theme_id,
             SiteConfig.listing_language,
             SiteConfig.custom_domain,
             SiteConfig.domain_state,
@@ -108,6 +118,11 @@ def listing_context(request: Request, extension: str, db: Session = Depends(get_
             or row.domain_state not in ("active", "verified")
         ):
             raise HTTPException(404)
+        request.state.listing_brand = {
+            "brand_name": row.hotel_name,
+            "brand_en": (row.english or {}).get("hotel_name"),
+            "theme": row.theme_id,
+        }
         request.state.listing_language = row.listing_language
         request.state.public_path = "" if custom else "/" + extension
         request.state.staff_login = (
@@ -157,11 +172,8 @@ def change_domain(
     if action == "connect":
         if not site.billing.get("domain", True):
             raise HTTPException(403, "Domain upgrade required")
-        if site.custom_domain or not valid_domain(domain):
+        if not connect_domain(site, domain):
             return back("error", "Enter an unused domain without https or paths")
-        site.custom_domain = domain
-        site.domain_key = "libyanbooking-" + secrets.token_hex(20)
-        site.domain_state = "pending"
     elif not site.custom_domain or domain != site.custom_domain:
         return back("error", "Domain settings changed. Refresh and try again.")
     elif action == "disconnect":

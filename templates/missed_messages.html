@@ -1,0 +1,14 @@
+<h2>{{ tr("Missed booking messages","رسائل الحجز غير المرسلة") }}</h2>
+{% for row,n,b in messages[:50] %}
+<article>
+<a href="{{ root }}/edit_booking/{{ b.id }}">{{ b.booking_code }} · {{ b.guest_name }}</a>
+<p>{{ n.created.astimezone(today_tz).strftime('%Y-%m-%d %H:%M') }} · {{ event_names.get(n.kind,(n.kind,n.kind))[lang=='ar'] }} · {{ row.channel }} · {{ tr("Guest","الضيف") if row.recipient=="guest" else tr("Admin","المدير") }}</p>
+<p>{{ reasons.get(row.reason,reasons.unknown)[lang=='ar'] }}</p>
+{% if row.follow_up %}<p>{{ row.follow_up }}</p>{% else %}
+<form action="{{ root }}/messages/{{ row.id }}" method="post">{{ token() }}
+<label>{{ tr("Manual follow-up outcome","نتيجة المتابعة اليدوية") }}<input class="form-control" name="note" required maxlength="500"></label>
+<button class="btn btn-outline-primary">{{ tr("Log follow-up","تسجيل المتابعة") }}</button>
+</form>{% endif %}
+</article>{% else %}<p>{{ tr("No missed messages","لا توجد رسائل فائتة") }}</p>{% endfor %}
+{% if message_page>1 %}<a href="?tab=messages&message_page={{ message_page-1 }}">{{ tr("Previous","السابق") }}</a>{% endif %}
+{% if messages|length>50 %}<a href="?tab=messages&message_page={{ message_page+1 }}">{{ tr("Next","التالي") }}</a>{% endif %}

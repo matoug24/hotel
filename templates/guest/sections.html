@@ -1,0 +1,52 @@
+{% for key in design.get('order',sections) if key not in hidden and key in sections %}
+{% set heading=tr(*sections[key]) %}
+{% if key=='rooms' %}
+<section class="wrap band" id="rooms">
+  <div class="heading">
+    <h2>{{ tr('Event spaces','قاعات المناسبات') if hall else tr('Rooms & suites','الغرف والأجنحة') }}</h2>
+    {% if rooms and 'availability' not in hidden %}<a href="#availability">{{ tr('Availability calendar','تقويم التوفر') }} ↓</a>{% endif %}
+  </div>
+  {% include 'guest/cards.html' %}
+</section>
+{% elif key=='availability' and rooms %}
+<section class="wrap band" id="availability">
+  <h2>{{ tr('Availability calendar','جدول التوفر') }}</h2>
+  <div data-picker="search"></div>
+</section>
+{% elif key=='info' and (copy_for(config,'about_description') or copy_for(config,'rules') or copy_for(config,'amenities_list')) %}
+<section class="wrap band" id="info">
+  <h2>{{ heading }}</h2>
+  <p class="lines">{{ copy_for(config,'about_description') }}</p>
+  {% if copy_for(config,'amenities_list') %}
+  <div class="amenities">{% for am in copy_for(config,'amenities_list').splitlines() if am.strip() %}<span><i class="bi bi-check2-circle"></i> {{ am }}</span>{% endfor %}</div>
+  {% endif %}
+  {% if copy_for(config,'rules') %}<details><summary>{{ tr('Venue rules','شروط القاعة') if hall else tr('House rules','قواعد المكان') }}</summary><p class="lines">{{ copy_for(config,'rules') }}</p></details>{% endif %}
+</section>
+{% elif key in website.CONTENT %}
+  {% set copy=website.localized(design,key,lang) %}
+  {% set images=[] %}{% for image in hero_images if photo_info.get(image.id|string,{}).group==key %}{% set _=images.append(image) %}{% endfor %}
+  {% set deals=[] %}
+  {% if key=='offers' %}{% for offer in opts.get('discounts',[]) if offer.end>=local_today|string and (not offer.room or offer.room in rooms|map(attribute='id')|list) %}{% set _=deals.append(offer) %}{% endfor %}{% endif %}
+  {% if copy or images or deals %}
+  <section class="wrap band feature" id="{{ key }}">
+    <div><h2>{{ heading }}</h2>
+      {% for line in copy.splitlines() if line.strip() %}<p><i class="bi bi-{{ {'reasons':'stars','facilities':'check2-circle','offers':'tag','experiences':'compass','nearby':'geo-alt'}[key] }}"></i> {{ line }}</p>{% endfor %}
+      {% for offer in deals %}<a class="deal" href="{{ public_path ~ '/space/' ~ offer.room if offer.room else '#search' }}"><strong>{{ offer.percent }}% {{ tr('off','خصم') }}</strong> · {{ copy_for(rooms|selectattr('id','equalto',offer.room)|first,'name') if offer.room else tr('All selections','كل الخيارات') }} · <bdi>{{ offer.start }} – {{ offer.end }}</bdi> ↗</a>{% endfor %}
+    </div>
+    {% if images %}<div class="feature-images">{% for img in images %}<img src="{{ img.image_url }}" srcset="{{ website.variants(img.image_url) }}" sizes="40vw" loading="lazy" alt="{{ website.localized(photo_info[img.id|string],'caption',lang) or heading }}" style="object-position:{{ photo_info[img.id|string].focus }}">{% endfor %}</div>{% endif %}
+  </section>
+  {% endif %}
+{% elif key=='location' and (address or config.map_url) %}
+<section id="location" class="wrap band"><h2>{{ heading }}</h2><p>{{ address }}</p>
+{% if config.map_url %}<iframe src="{{ config.map_url }}" title="{{ address or name }}" allowfullscreen loading="lazy"></iframe>{% endif %}
+</section>
+{% elif key=='policies' %}{% include 'guest/policies.html' %}
+{% elif key=='contact' and (config.contact_phone or config.contact_email or opts.wa or config.map_url) %}
+<section class="wrap band" id="contact"><h2>{{ heading }}</h2><div class="actions">
+{% if config.contact_phone %}<a class="lookup" href="tel:{{ config.contact_phone }}" dir="ltr">{{ config.contact_phone }}</a>{% endif %}
+{% if config.contact_email %}<a class="lookup" href="mailto:{{ config.contact_email }}">{{ config.contact_email }}</a>{% endif %}
+{% if opts.wa %}<a class="lookup" href="https://wa.me/{{ opts.wa }}">WhatsApp</a>{% endif %}
+{% if config.map_url %}<a class="lookup" href="{{ config.map_url }}" target="_blank" rel="noopener">{{ tr('Directions','الاتجاهات') }} ↗</a>{% endif %}
+</div></section>
+{% endif %}
+{% endfor %}

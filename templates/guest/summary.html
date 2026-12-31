@@ -1,0 +1,18 @@
+<aside class="col-md-4 summary-column">
+  <div class="content-card p-3" id="summary" data-quote="{{ public_path }}/api/calculate_price" data-currency="{{ config.currency }}" data-capacity="{{ room.capacity }}" data-mode="{{ payment_terms(config).mode }}">
+    <details open>
+      <summary>{{ tr('Reservation summary','ملخص الحجز') }} <strong id="priceDisplay" aria-live="polite">{{ pricing.total if preview else "…" }}</strong></summary>
+      <p>{{ copy_for(room,'name') }} · <span id="nightCount"></span></p>
+      <bdi id="selectedDates"></bdi>
+      <dl>
+      {% for key,label in [('base',tr('Base price','السعر الأساسي')),('adjustment',tr('Rate adjustments','تعديلات السعر')),('discount',tr('Online discount','خصم إلكتروني')),('extras',tr('Extras','الإضافات')),('required',tr('Minimum payment','الدفعة المطلوبة')),('balance',tr('After minimum payment','بعد الدفعة المطلوبة'))] %}
+        <div {{ 'hidden' if not preview or key not in ['extras','required'] }}><dt>{{ label }}</dt><dd data-amount="{{ key }}">{{ (pricing.extras if key=='extras' else preview_min) if preview }}</dd></div>
+      {% endfor %}
+      </dl>
+      <p id="agreeDeposit" {% if payment_terms(config).mode!='any' %}hidden{% endif %}>{{ tr('Agree a deposit with the property','اتفق على عربون مع المنشأة') }}</p>
+      <a href="{{ public_path }}/space/{{ room.id }}">{{ tr('Review details or change dates','التفاصيل أو تغيير الموعد') }} ↗</a>
+    </details>
+    {% if not hall %}<div data-picker="booking"></div>{% endif %}
+  </div>
+</aside>
+{% if not preview %}<script defer src="/static/checkout.js"></script>{% endif %}

@@ -7,12 +7,21 @@
 <article>{{ title }}<h3>{{ value }}</h3></article>{% endfor %}
 </div>
 <article><b>{{ tr('Service status','حالة الخدمة') }}</b> · APNs {{ tr('configured','مهيأ') if apns else tr('not configured','غير مهيأ') }} · {{ push }} {{ tr('push jobs','إشعارات قيد الانتظار') }} · {{ queue }} {{ tr('failed messages','رسائل فاشلة') }}
+<p>{{ tr('All properties · all recorded reservations, payments and message failures','جميع المنشآت · كل الحجوزات والمدفوعات وإخفاقات الرسائل المسجلة') }} · {{ tr('Open tickets','التذاكر المفتوحة') }} {{ open_count }}</p>
+<p>{{ tr('Last successful backup','آخر نسخة احتياطية ناجحة') }} {{ backup.strftime('%Y-%m-%d %H:%M UTC') if backup else tr('Unknown','غير معروف') }}</p>
+{% if backup_health in ['failed','overdue','unknown'] %}<p role="alert" class="alert alert-warning">
+{{ tr("Backup failed. Inspect the backup service.","فشل النسخ الاحتياطي. راجع خدمة النسخ.") if backup_health=='failed' else tr("No completed backup since the scheduled 03:15 run (server time).","لم يكتمل النسخ منذ موعد 03:15 بتوقيت الخادم.") if backup_health=='overdue' else tr("No verified backup record.","لا يوجد سجل نسخ احتياطي موثق.") }}</p>{% endif %}
+<a href="?retention=preview#retention">{{ tr("Preview three-month retention","معاينة الاحتفاظ لمدة ثلاثة أشهر") }}</a>
+{% if retention %}<section id="retention"><h4>{{ tr("Older than three calendar months","أقدم من ثلاثة أشهر تقويمية") }} · {{ retention.cutoff }}</h4>
+<p>{{ tr("Counts only. No automatic deletion. Review unresolved cases and linked images before any action.","إحصاء فقط دون حذف تلقائي. راجع الحالات المفتوحة والصور المرتبطة قبل أي إجراء.") }}</p>
+{% for k,en,ar in [('proofs','Proof images','صور الإثبات'),('messages','Outbound messages by notice date','رسائل صادرة حسب تاريخ الإشعار'),('audits','Audit entries','سجل التدقيق'),('photos','Unlinked image files by modification date','صور غير مرتبطة حسب تاريخ التعديل'),('backups','Completed local backup folders','مجلدات النسخ المحلية المكتملة')] %}
+<p>{{ tr(en,ar) }} · {{ retention[k] if retention[k] is not none else tr('Unknown','غير معروف') }}</p>{% endfor %}</section>{% endif %}
 <details><summary>{{ tr("Recent owner sessions","جلسات المالك الأخيرة") }}</summary>{% for l in sessions %}<p>{{ l.created }} · {{ l.device }} {{ '×' if l.revoked }}</p>{% endfor %}</details></article>
 <p>{{ tr("Renewal dates trigger reminders here. Suspend explicitly to close a listing. Staff can still sign in. Disconnect a custom domain before removing that feature.","يظهر تنبيه التجديد هنا. أوقف النشر صراحةً مع استمرار دخول الموظفين. افصل النطاق قبل تعطيل الميزة.") }}</p>
 {% for s in sites %}{% set b=s.billing %}
 <article id="site-{{ s.id }}">
 <div class="d-flex flex-wrap justify-content-between"><h4>{{ copy_for(s,'hotel_name') }}</h4><a href="/{{ s.extension }}/admin">{{ tr("Open dashboard · logged","دخول مسجل للوحة") }}</a></div>
-<p>{{ s.extension }} · {{ counts.get(s.id,0) }} {{ tr('bookings','حجوزات') }} · {{ storage(s) }} MB · {{ s.custom_domain or '—' }}
+<p>{{ s.extension }} · {{ counts.get(s.id,0) }} {{ tr('bookings','حجوزات') }} · {{ storage(s) }} MB · {{ s.custom_domain or '—' }} · {{ s.domain_state or tr('No verified domain','لا يوجد نطاق موثق') }}
 {% if s.suspended %}<b class="text-danger">{{ tr('Suspended','موقوفة') }}</b>{% endif %}
 {% if b.until and b.until<today.isoformat() %}<b class="text-danger">{{ tr('Overdue','متأخر') }}</b>{% endif %}</p>
 <form method="post" action="/owner/plan">{{ csrf_input(request) }}<input type="hidden" name="config_id" value="{{ s.id }}">
@@ -24,6 +33,13 @@
 <label>{{ tr('Staff accounts','حسابات الموظفين') }}<input class="form-control" name="seats" type="number" min="1" value="{{ b.seats or 5 }}"></label>
 <label><input type="checkbox" name="white_label" {{ 'checked' if b.white_label }}> {{ tr('Allow hiding branding','إخفاء العلامة') }}</label>
 <label><input type="checkbox" name="allow_domain" {{ 'checked' if b.get('domain',true) }}> {{ tr('Custom domain','نطاق مخصص') }}</label>
+{% if impact.get(s.id) and not s.suspended %}{% set info=impact[s.id] %}
+<div class="alert alert-warning"><strong>{{ tr("Suspension changes guest access to read-only","الإيقاف يحول متابعة الضيوف للعرض فقط") }}</strong>
+<p>{{ tr('Active paid reservations','حجوزات سارية مدفوعة') }} · {{ info.paid|length }}</p>
+{% for b in info.paid %}<div>{{ b.booking_code }} · {{ b.check_in }} · {{ b.deposit_amount }} {{ s.currency }}</div>{% endfor %}
+<p>{{ tr('Open guest requests','طلبات الضيوف المفتوحة') }} · {{ info.issues|length }}</p>
+{% for b,a in info.issues %}<div>{{ b.booking_code }} · {{ a.kind }} #{{ a.id }} · {{ a.created.strftime('%Y-%m-%d') }}</div>{% endfor %}
+<label><input type="checkbox" name="confirm_impact" value="{{ info.token }}"> {{ tr("I reviewed these records and confirm suspension","راجعت هذه السجلات وأؤكد الإيقاف") }}</label></div>{% endif %}
 <label><input type="checkbox" name="suspended" {{ 'checked' if s.suspended }}> {{ tr('Suspend public listing','إيقاف الصفحة العامة') }}</label></div>
 <button class="btn btn-success">{{ tr('Save plan','حفظ الباقة') }}</button></form>
 <details class="mt-3"><summary>{{ tr('Record a subscription payment','تسجيل دفعة اشتراك') }}</summary>

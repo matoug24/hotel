@@ -1,0 +1,12 @@
+    <form data-dates id="searchForm" action="{{ public_path }}/{{ 'search_hall' if hall else 'search' }}" method="get">
+      {% if hall %}
+      <label>{{ tr('Event date','تاريخ المناسبة') }}<input type="date" min="{{ local_today }}" name="booking_date" value="{{ booking_date|default('') }}" required></label>
+      <label>{{ tr('Session','الفترة') }}<select name="session_type" required>{% with rooms=config.rooms %}{% include 'slot_options.html' %}{% endwith %}</select></label>
+      <label>{{ tr('Guests','الضيوف') }}<input type="number" name="guests" min="1" max="10000" value="{{ guests|default(1) }}" required></label>
+      {% else %}
+      <label>{{ tr('Arrival','تاريخ الوصول') }}<input type="date" min="{{ local_today }}" name="check_in" value="{{ check_in|default('') }}" required></label>
+      <label>{{ tr('Departure','تاريخ المغادرة') }}<input type="date" min="{{ local_today }}" name="check_out" value="{{ check_out|default('') }}" required></label>
+      <label>{{ tr('Guests','الضيوف') }}<input type="number" name="guests" min="1" value="{{ guests|default(1) }}" required></label>
+      {% endif %}
+      <button class="action">{{ website.localized(design,"cta",lang) or tr("Check availability","تحقق من التوفر") }}</button>
+    </form>

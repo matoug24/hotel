@@ -1,1 +1,5 @@
 *.sh text eol=lf
+
+static/uploads/** export-ignore
+todo.md export-ignore
+"static/css/theme1 - Copy.css" export-ignore

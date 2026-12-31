@@ -58,7 +58,7 @@
             <div class="row mb-4">
                 <div class="col-md-4"><div class="card shadow-sm"><div class="card-body text-center"><h6 class="text-muted text-uppercase small">{{ tr("Pending Requests", "حجوزات مؤقتة") }}</h6><h2 class="display-6 text-warning">{{ new_requests_count }}</h2></div></div></div>
                 <div class="col-md-4"><div class="card shadow-sm"><div class="card-body text-center"><h6 class="text-muted text-uppercase small">{{ tr("Events Today", "مناسبات اليوم") }}</h6><h2 class="display-6 text-primary">{{ events_today|length }}</h2></div></div></div>
-                <div class="col-md-4"><div class="card shadow-sm"><div class="card-body text-center"><h6 class="text-muted text-uppercase small">{{ tr("Confirmed value this month", "قيمة الحجوزات المؤكدة لهذا الشهر") }}</h6><h2 class="display-6 text-success">{{ config.currency }} {{ financials.revenue_month }}</h2></div></div></div>
+                <div class="col-md-4"><div class="card shadow-sm"><div class="card-body text-center"><h6 class="text-muted text-uppercase small">{{ tr("Confirmed value by event date this month", "قيمة الحجوزات المؤكدة حسب تاريخ المناسبة لهذا الشهر") }}</h6><h2 class="display-6 text-success">{{ config.currency }} {{ financials.revenue_month }}</h2>{% if user.role=='admin' %}<a href="/{{ config.extension }}/admin/desk?tab=sales&start={{ month_start }}&end={{ month_end }}">{{ tr("View bookings","عرض الحجوزات") }}</a>{% endif %}</div></div></div>
             </div>
 
             <div class="card shadow-sm">
@@ -67,7 +67,7 @@
                     <a href="/{{ config.extension }}/admin/new_booking" class="btn btn-success btn-sm"><i class="bi bi-plus"></i> {{ tr("New Admin Booking", "حجز جديد") }}</a>
                 </div>
                 <div class="card-body p-2">
-                    <div id="calendarView" style="min-height: 600px;"></div>
+                    <p><a class="btn btn-outline-primary" href="/{{ config.extension }}/admin/work?view=upcoming">{{ tr("Session list and preparation times","قائمة الفترات وأوقات التجهيز") }}</a></p><div id="calendarView" style="min-height: 600px;"></div>
                 </div>
             </div>
         </div>
@@ -200,6 +200,7 @@
                             </div>
                         </div>
                     </div>
+                    {% include "website_address.html" %}
                 </div>
 
                 <div class="row g-3">
@@ -211,10 +212,8 @@
                     </div>
                     <div class="col-md-4">
                          <label class="form-label">{{ tr("Theme", "المظهر") }}</label>
-                        <select name="theme_id" class="form-select">
-                            <option value="1" {% if config.theme_id == 1 %}selected{% endif %}>{{ tr("Standard Blue", "الأزرق الكلاسيكي") }}</option>
-                            <option value="2" {% if config.theme_id == 2 %}selected{% endif %}>{{ tr("Sunset Luxury", "ألوان الغروب") }}</option>
-                        </select>
+                        <p>{{ tr('Live theme','التصميم المنشور') }} · {{ tr(*property_themes[config.theme_id or 1]) }}</p>
+                        <a class="btn btn-link px-0" href="/{{ config.extension }}/admin/desk?tab=design">{{ tr('Preview themes and edit website','معاينة التصاميم وتحرير الموقع') }} ↗</a>
                     </div>
 
                     <div class="col-md-12">
@@ -281,12 +280,12 @@
             <h4>{{ tr("Hall Logo & Photos", "شعار القاعة وصورها") }}</h4>
              <div class="card p-3 mb-4 shadow-sm bg-light">
                 <form action="/{{ config.extension }}/admin/upload_logo" method="post" enctype="multipart/form-data" class="d-flex gap-2">{{ csrf_input(request)|safe }}
-                    <input type="file" name="logo" class="form-control" required>
+                    <small class="d-block">JPEG / PNG / WebP · 5 MB · 24 MP</small><input type="file" name="logo" class="form-control" required>
                     <button class="btn btn-dark">{{ tr("Upload Logo", "رفع الشعار") }}</button>
                 </form>
             </div>
             <form action="/{{ config.extension }}/admin/upload_hero" method="post" enctype="multipart/form-data" class="mb-4 d-flex gap-2">{{ csrf_input(request)|safe }}
-                <input type="file" name="images" class="form-control w-50" multiple required>
+                <small class="d-block">JPEG / PNG / WebP · 5 MB · 24 MP</small><input type="file" name="images" class="form-control w-50" multiple required>
                 <button class="btn btn-success">{{ tr("Upload Slider Photos", "رفع الصور الرئيسية") }}</button>
             </form>
             <div class="row">
@@ -314,7 +313,7 @@
         const tab = document.getElementById("tab-"+location.hash.slice(1));
         if(tab) bootstrap.Tab.getOrCreateInstance(tab).show();
         var calendarEl = document.getElementById('calendarView');
-        if (calendarEl) {
+        if (calendarEl && window.FullCalendar) {
             var calendar = new FullCalendar.Calendar(calendarEl, {
                 initialDate:'{{ local_today }}',initialView: 'dayGridMonth',locale:'{{ lang }}',direction:'{{ direction }}',
                 headerToolbar: { left: 'prev,next today', center: 'title', right: 'dayGridMonth,listMonth' },

@@ -8,10 +8,28 @@ struct Reservation: Codable, Identifiable {
     let room, unit, code, total, remaining, currency: String
     let deadline: Double?
     let slots: [String:String]
+    let local_times: String?
     let required: String
     let requests: String?
     let options: [String]
+    let refund_due, refund_paid, retained_fee: String?
+    let can_settle: Bool?
+    var refundable, fee_reason, refund_payment: String?
+    var review_token, debt_reason: String?
     var name, phone, email, notes, start, end, slot, status, paid: String
+}
+
+struct MoveReview: Decodable, Identifiable {
+    let token, currency: String
+    let old, new: [String]
+    let length, capacity: Bool
+    let excess: String?
+    var id: String { token }
+}
+
+private struct SaveResponse: Decodable {
+    let ok: Bool
+    let review: MoveReview?
 }
 
 struct ActivityItem: Decodable, Identifiable {
@@ -82,6 +100,7 @@ final class Desk: ObservableObject {
         didSet { UserDefaults.standard.set(locale, forKey: "locale") }
     }
     @Published var filter = "requests"
+    @Published var refreshedAt: Date?
     @Published var query = ""
     @Published var permission = false
     @Published var offset = 0
@@ -178,7 +197,7 @@ final class Desk: ObservableObject {
         let index = generation
         do {
             let result: Snapshot = try await call("dashboard", params: ["view": filter, "q": query, "offset": String(offset)])
-            if index == generation { data = result }
+            if index == generation { data = result; refreshedAt = Date() }
         } catch {
             if !quiet && !Task.isCancelled { problem = explain(error) }
         }
@@ -191,10 +210,13 @@ final class Desk: ObservableObject {
         } catch { problem = explain(error) }
     }
 
-    func save(_ item: Reservation) async throws {
-        let _: [String: Bool] = try await call("bookings/\(item.id)", json: JSONEncoder().encode(item))
+    func save(_ item: Reservation) async throws -> MoveReview? {
+        let result: SaveResponse = try await call("bookings/\(item.id)", json: JSONEncoder().encode(item))
+        if let preview = result.review { return preview }
+        guard result.ok else { throw DeskError.rejected(t("Reload and try again.", "حدّث الصفحة وحاول مجدداً.")) }
         selected = nil
         await refresh()
+        return nil
     }
 
     func read() async {

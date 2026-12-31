@@ -1,3 +1,4 @@
+from booking_quotes import guest_quote, sign
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -7,19 +8,16 @@ from sqlalchemy.orm import Session
 from core import public_config
 from database import get_db
 from dates import (
-    booking_nights,
     get_current_time,
     parse_hall_datetimes,
     parse_hotel_datetimes,
     validate_dates,
+    payment_cutoff,
+    hold_deadline,
 )
 from inventory import (
     Inventory,
-    calculate_price,
-    minimum_payment,
-    payment_terms,
     room_type_for_config,
-    service_charge,
 )
 from localization import context
 
@@ -32,6 +30,7 @@ def calendar(
     start: str,
     end: str,
     room_id: int | None = None,
+    day_visit: bool = False,
     db: Session = Depends(get_db),
 ):
     config = public_config(extension, db)
@@ -54,6 +53,10 @@ def calendar(
     ]
     if room_id is not None and not rooms:
         raise HTTPException(404)
+    if day_visit and not (
+        config.site_type == "resort" and config.options.get("day_use")
+    ):
+        raise HTTPException(400, "Day visits unavailable")
     windows = [Inventory(db, r, first, last + timedelta(days=1)) for r in rooms]
     events = []
     day = first
@@ -69,8 +72,12 @@ def calendar(
                     continue
             else:
                 start_at, end_at = parse_hotel_datetimes(
-                    str(day.date()), str(tomorrow.date())
+                    str(day.date()),
+                    str(day.date() if day_visit else tomorrow.date()),
+                    config,
                 )
+            if payment_cutoff(config, start_at).replace(tzinfo=None) <= now:
+                continue
             count += len(window.available(start_at, end_at))
         events.append(
             {
@@ -101,9 +108,12 @@ def quote(
     if not room:
         raise HTTPException(404)
     try:
-        from routers.public import interval
+        from routers.public import alternative_dates, interval
 
-        start, end = interval(config, room, check_in, check_out)
+        if config.site_type == "hall" and check_out == "session":
+            start, end = parse_hall_datetimes(check_in, room.session_type, config)
+        else:
+            start, end = interval(config, room, check_in, check_out)
         if config.site_type == "hall" and rooms_needed != 1:
             raise ValueError()
         validate_dates(config, start, end)
@@ -113,27 +123,36 @@ def quote(
         return JSONResponse(
             {"error": context(request)["message"]("تحقق من التواريخ وعدد الغرف")}, 400
         )
-    if len(Inventory(db, room, start, end).available(start, end)) < rooms_needed:
+    available = len(Inventory(db, room, start, end).available(start, end))
+    if available < rooms_needed:
         return JSONResponse(
             {
+                "alternatives": [
+                    [a.isoformat(), b.isoformat()]
+                    for a, b in alternative_dates(
+                        db,
+                        config,
+                        start,
+                        end,
+                        session=room.session_type,
+                        selection=room,
+                        quantity=rooms_needed,
+                    )
+                ],
                 "error": context(request)["message"](
                     "عدد الغرف المطلوب غير متاح لهذه التواريخ"
-                )
+                ),
             },
             409,
         )
-    amount = calculate_price(db, config.id, room.id, start, end, 1) + service_charge(
-        config, services
+    snapshot, rate, _, _ = guest_quote(
+        db, config, room, start, end, rooms_needed, services
     )
+    if rate <= 0:
+        return JSONResponse({"error": "Rate unavailable. السعر غير متاح"}, 409)
     return {
-        "total": str(amount * rooms_needed),
-        "required": str(
-            minimum_payment(
-                payment_terms(config),
-                amount,
-                config.currency,
-            )
-            * rooms_needed
-        ),
-        "nights": booking_nights(start, end),
+        **snapshot,
+        "available": available,
+        "quote_token": sign(snapshot),
+        "deadline": hold_deadline(config, start).strftime("%Y-%m-%d %H:%M"),
     }

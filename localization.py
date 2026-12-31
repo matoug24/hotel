@@ -2,6 +2,8 @@ from dates import LIBYA_TZ, get_current_time
 from inventory import minimum_payment, payment_terms
 
 STATES = {
+    "guest_cancelled": ("Cancelled by guest","إلغاء بطلب الضيف"),
+    "declined": ("Declined by property","رفضت المنشأة الحجز"),
     "expired": ("Expired", "انتهت المهلة"),
     "pending": ("On hold", "مؤقت"),
     "confirmed": ("Confirmed", "مؤكد"),
@@ -23,7 +25,7 @@ def allowed_states(booking, user):
             states.append("confirmed")
         states.append("cancelled")
     elif booking.status == "confirmed":
-        if booking.config.site_type != "hall":
+        if booking.config.site_type != "hall" and booking.check_in.date() <= get_current_time().date():
             states.append("checked_in")
         states.append("cancelled")
     elif booking.status == "checked_in":
@@ -142,6 +144,7 @@ MESSAGES = {
     "User Not Found": "المستخدم غير موجود",
     "Incorrect Owner Password": "كلمة مرور المالك غير صحيحة",
     "Site Created": "تم إنشاء الموقع",
+    "Site address already in use": "عنوان الموقع مستخدم بالفعل",
     "Site offline": "تم إيقاف النشر",
     "Settings Updated": "تم حفظ الإعدادات",
     "Logo Updated": "تم تحديث الشعار",

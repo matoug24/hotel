@@ -68,6 +68,9 @@ struct Overview: View {
                 }
             }
             Section {
+                if let refreshed = desk.refreshedAt {
+                    HStack { Text(desk.t("Last refreshed", "آخر تحديث")); Text(refreshed, style: .time) }.font(.caption)
+                }
                 Picker(desk.t("View", "عرض"), selection: $desk.filter) {
                     Text(desk.t("Holds", "مؤقت")).tag("requests")
                     Text(desk.t("Today", "اليوم")).tag("today")
@@ -96,7 +99,7 @@ struct Overview: View {
                                 Text(desk.label(b.status)).font(.caption.bold())
                             }
                             Text(b.room + " · " + b.unit).foregroundStyle(.secondary)
-                            Text(b.start + " · " + (b.slot.isEmpty ? b.end : (b.slots[b.slot] ?? b.room)))
+                            Text(b.local_times ?? (b.start + " · " + b.end))
                                 .font(.subheadline.monospacedDigit())
                             if let deadline = b.deadline {
                                 HStack {

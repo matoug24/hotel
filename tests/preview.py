@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 import httpx
 import uvicorn
@@ -22,7 +23,7 @@ from run import postgres
 from alembic import command
 from alembic.config import Config
 
-PORT = 8199
+PORT = int(os.getenv("PREVIEW_PORT", "8199"))
 OWNER = "DemoOwner-8199"
 ADMIN = "DemoAdmin-8199"
 STAFF = "DemoStaff-8199"
@@ -165,6 +166,18 @@ with (
                         for j in range(qty)
                     ],
                 )
+                from PIL import Image, ImageDraw
+
+                folder_path = Path("static/uploads")
+                folder_path.mkdir(exist_ok=True, parents=True)
+                photo = folder_path / f"{slug}-{i}.jpg"
+                sample = Image.new("RGB", (1600, 900), ("#33505f", "#806449")[i % 2])
+                ImageDraw.Draw(sample).text(
+                    (100, 400), english, fill="white", font_size=70
+                )
+                sample.save(photo, quality=86)
+                room.images.append(m.RoomImage(image_url="/" + photo.as_posix()))
+                site.images.append(m.HeroImage(image_url="/" + photo.as_posix()))
                 site.rooms.append(room)
             db.add(site)
             db.flush()
@@ -255,7 +268,8 @@ with (
         server = uvicorn.Server(
             uvicorn.Config(app, host="127.0.0.1", port=PORT, access_log=False)
         )
-        timer = threading.Timer(8 * 3600, lambda: setattr(server, "should_exit", True))
+        lifetime = int(os.getenv("PREVIEW_SECONDS", "28800"))
+        timer = threading.Timer(lifetime, lambda: setattr(server, "should_exit", True))
         timer.daemon = True
         timer.start()
         verified = threading.Event()
@@ -272,7 +286,9 @@ with (
         checks.start()
         print(
             "Local end time",
-            (datetime.now() + timedelta(hours=8)).isoformat(timespec="minutes"),
+            (datetime.now() + timedelta(seconds=lifetime)).isoformat(
+                timespec="minutes"
+            ),
             flush=True,
         )
         try:

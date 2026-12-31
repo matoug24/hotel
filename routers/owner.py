@@ -3,6 +3,7 @@ import re
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from jose import JWTError, jwt
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import models
@@ -17,7 +18,7 @@ from core import (
     verify_owner,
 )
 from database import get_db
-from domains import PUBLIC_IPV4
+from domains import PLATFORM, PUBLIC_IPV4, connect_domain
 
 router = APIRouter()
 
@@ -34,6 +35,7 @@ def owner_dashboard(
             "request": request,
             "configs": configs,
             "public_ip": PUBLIC_IPV4,
+            "platform": PLATFORM,
             "msg": msg,
             "error": request.query_params.get("error"),
             "inquiries": db.query(models.Inquiry)
@@ -52,6 +54,7 @@ def create_site(
     admin_pass: str = Form(..., min_length=10, max_length=128),
     user_pass: str = Form(..., min_length=10, max_length=128),
     currency: str = Form("LYD"),
+    domain: str = Form(""),
     db: Session = Depends(get_db),
     auth: bool = Depends(verify_owner),
 ):
@@ -98,8 +101,21 @@ def create_site(
             "booking_success_message": "Please contact the property to arrange payment."
         },
     )
+    domain = domain.strip().lower().rstrip(".")
+    if domain and not connect_domain(new_conf, domain):
+        return RedirectResponse(
+            "/owner?error=Enter+an+unused+domain+without+https+or+paths", 303
+        )
     db.add(new_conf)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        if getattr(exc.orig, "pgcode", None) != "23505":
+            raise
+        return RedirectResponse("/owner?error=Site+address+already+in+use", 303)
+    if domain:
+        log_activity(db, new_conf.id, "Owner", "Domain", domain, "connect")
 
     # Create Users
     db.add_all(
@@ -156,8 +172,9 @@ def create_site(
         db.add(models.RoomUnit(room_type_id=r_m.id, label="Main Hall"))
         db.add(models.RoomUnit(room_type_id=r_e.id, label="Main Hall"))
 
+    anchor = f"#domain-{new_conf.id}" if domain else ""
     db.commit()
-    return RedirectResponse(url="/owner?success=Site+Created", status_code=303)
+    return RedirectResponse(url="/owner?success=Site+Created" + anchor, status_code=303)
 
 
 @router.post("/owner/reset_password")

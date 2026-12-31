@@ -70,7 +70,10 @@ struct ManagerApp: App {
         guard pushes.target.count == 2, let site = desk.data?.site else { return }
         let target = pushes.target
         pushes.target = []
-        if site == target[0] && desk.selected == nil { await desk.open(target[1]) }
+        if site == target[0] {
+            if desk.selected?.id != target[1] { desk.selected = nil }
+            await desk.open(target[1])
+        }
         else { await desk.refresh() }
     }
 

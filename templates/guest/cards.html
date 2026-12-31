@@ -1,0 +1,44 @@
+<div class="listings">
+{% for room in rooms %}
+  <article>
+    <div class="photo" data-slider>
+      {% for img in website.room_images(room,design) %}
+      <img loading="lazy" src="{{ img.image_url }}" srcset="{{ website.variants(img.image_url) }}" sizes="(max-width:730px) 92vw, 40vw" alt="{{ website.localized(design.get('room_photos',{}).get(img.id|string,{}),'caption',lang) or copy_for(room,'name') }} · {{ loop.index }}" {% if not loop.first %}hidden{% endif %}>
+      {% else %}<img src="/static/venue.svg" alt="">{% endfor %}
+      {% if room.images|length > 1 %}
+      <div class="pager" dir="ltr">
+        <button aria-label="{{ tr('Previous','السابق') }}" data-step="-1">‹</button>
+        <span aria-live="polite">1 / {{ room.images|length }}</span>
+        <button aria-label="{{ tr('Next','التالي') }}" data-step="1">›</button>
+      </div>
+      {% endif %}
+    </div>
+    <div class="listing">
+      <small>{{ tr('Capacity','السعة') }} · {{ room.capacity }} {{ tr('guests','ضيوف') }}</small>
+      <h3><a href="{{ public_path }}/space/{{ room.id }}{% if results %}?{% if hall %}booking_date={{ booking_date }}{% else %}check_in={{ check_in }}&check_out={{ check_out }}&guests={{ guests }}{% endif %}{% endif %}">{{ copy_for(room,'name') }}</a></h3>
+      <p>{{ copy_for(room,'description') or '' }}</p>
+      <div class="offer">
+        <div>
+          <strong>{{ config.currency }} {{ room.dynamic_total if results else room.price_per_night }}</strong>
+          {% if results %}
+          {% if not hall %}<small>{{ tr("Available for the full stay","متاح طوال الإقامة") }} · {{ room.available_count }}</small>{% endif %}
+          {% if room.discount %}<small>{{ tr('Discount','الخصم') }} −{{ room.discount }} {{ config.currency }}</small>{% endif %}
+          <small>{{ tr('Total price','السعر الإجمالي') if hall else tr('Total for the stay','إجمالي الإقامة') }}{% if not hall %} · {{ room.needed }} {{ tr('room(s)','غرفة') }}{% endif %}</small>
+          {% else %}<small>{{ tr('Per session','للفترة') if hall else tr('Per night','لليلة') }}</small>{% endif %}
+        </div>
+        {% if results %}
+        <a class="action" href="{{ public_path }}/book/{{ room.id }}?check_in={{ check_in_iso if hall else check_in }}&check_out={{ check_out_iso if hall else check_out }}&guests={{ guests|default(1) }}">{{ cta }}</a>
+        {% else %}
+        <a class="action" href="{{ public_path }}/space/{{ room.id }}">{{ tr('View details','عرض التفاصيل') }}</a>
+        {% if not hall %}<a href="{{ public_path }}/book/{{ room.id }}">{{ cta }}</a>{% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </article>
+{% else %}
+  <div>
+    <p>{{ tr('This session is unavailable.','هذه الفترة غير متاحة.') if hall and results else tr('No rooms match your dates and party size.','لا توجد غرف متاحة لهذه التواريخ والمعايير.') if results else tr('No sessions are available right now.', 'لا توجد قاعات متاحة حالياً.') if hall else tr('No rooms available yet.','لا توجد غرف متاحة حالياً.') }}</p>
+    {% if results %}<a class="action" href="#search">{{ tr('Try other dates','جرب تواريخ مختلفة') }}</a>{% endif %}
+  </div>
+{% endfor %}
+</div>

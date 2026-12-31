@@ -1,0 +1,7 @@
+<fieldset class="border rounded p-3 mb-3">
+<legend class="fs-6">{{ tr("Refund decision","قرار الاسترداد") }} · {{ excess }} {{ config.currency }}</legend>
+<label class="d-block">{{ tr("Amount to refund (enter 0 to retain all)","المبلغ المسترد (أدخل 0 للاحتفاظ بكامل المبلغ)") }}
+<input class="form-control" name="refundable" type="number" step="0.001" min="0" max="{{ excess }}" required></label>
+<label class="d-block">{{ tr("Reason visible to the guest if any amount is retained","سبب يظهر للضيف عند الاحتفاظ بأي مبلغ") }}<input class="form-control" maxlength="500" name="fee_reason"></label>
+<small>{{ tr("Record actual repayments separately after returning the money.","سجّل كل دفعة مستردة بشكل منفصل بعد إعادة المال فعلياً.") }}</small>
+</fieldset>

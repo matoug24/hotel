@@ -1,0 +1,16 @@
+/* Riviera — panoramic, centered, with a floating reservation bar */
+:root {--ink:#133747; --paper:#f7f8f6; --accent:#106172; --deep:#0b3244; --button:40px; --radius:14px}
+.cover {text-align:center; color:white; display:grid; place-items:center; min-height:62svh}
+.scenery:after {content:""; position:absolute; inset:0; background:linear-gradient(#071e333d,#061b2eb5 85%)}
+.intro {padding-bottom:150px; text-shadow:0 2px 16px #00152b66}
+.intro p {margin-inline:auto}
+.actions {justify-content:center}
+.intro .action {background:white; color:var(--deep)}
+#search {margin-top:-68px}
+.listings article {box-shadow:0 9px 32px #12374710}
+:is(.booking,.manage) main {background:linear-gradient(var(--deep) 220px,transparent 220px)}
+@media(min-width:1051px) {
+  #search :is(input,select) {border:0; border-bottom:1px solid var(--line); border-radius:0; padding-inline:0; margin:0}
+  #search label {padding-inline-end:16px}
+  #search .action {padding:20px 30px}
+}

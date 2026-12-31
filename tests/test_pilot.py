@@ -21,6 +21,15 @@ def client():
 
 
 def post(c, path, **data):
+    if path.endswith("/book/confirm") and "quote_token" not in data:
+        fields = {
+            k: data[k]
+            for k in ("room_id", "check_in", "check_out", "rooms_needed", "services")
+            if k in data
+        }
+        quote = post(c, path.replace("/book/confirm", "/api/calculate_price"), **fields)
+        if quote.status_code == 200:
+            data["quote_token"] = quote.json()["quote_token"]
     return c.post(path, data={**data, "csrf_token": c.cookies.get("csrf_token")})
 
 
@@ -68,6 +77,7 @@ class Pilot(unittest.TestCase):
                 phone="0911234567",
                 is_active="true",
                 booking_success_message="Thank you",
+                theme_id=8 if slug == "garden" else 1,
                 booking_expiration_hours=3,
             )
             assert r.status_code == 303, r.text
@@ -372,6 +382,21 @@ class Pilot(unittest.TestCase):
                 deposit=50,
                 version=b.version,
             )
+            self.assertEqual(r.status_code, 409)
+            token = re.search('name="review_token" value="([^"]+)"', r.text)[1]
+            db.refresh(b)
+            self.assertEqual(b.room_type_id, self.morning)
+            r = post(
+                self.hall,
+                path,
+                booking_date=day(4),
+                session_type="Evening",
+                guest_name="Event",
+                status="confirmed",
+                deposit=50,
+                version=b.version,
+                review_token=token,
+            )
             self.assertEqual(r.status_code, 303)
             db.refresh(b)
             self.assertEqual(
@@ -411,6 +436,7 @@ class Pilot(unittest.TestCase):
                 self.staff,
                 "/oasis/admin/new_booking",
                 guest_name="Staff hold",
+                guests_count=1,
                 room_id=self.room,
                 room_unit_id=0,
                 check_in=day(52),
@@ -467,7 +493,7 @@ class Pilot(unittest.TestCase):
 
     def test_themes_and_offline(self):
         c, data = self.guest(40)
-        for i in range(1, 6):
+        for i in range(1, 11):
             r = post(
                 self.admin,
                 "/oasis/admin/update_site",
@@ -479,7 +505,43 @@ class Pilot(unittest.TestCase):
                 booking_expiration_hours=3,
             )
             self.assertEqual(r.status_code, 303)
-            self.assertIn(f"/theme{i}.css", c.get("/oasis").text)
+            with SessionLocal() as db:
+                revision = db.get(RoomType, self.room).config.options.get(
+                    "editor_revision", ""
+                )
+            self.assertEqual(
+                post(
+                    self.admin,
+                    "/oasis/admin/design",
+                    color="#113344",
+                    font="modern",
+                    design_theme=i,
+                    revision=revision,
+                ).status_code,
+                303,
+            )
+            page = c.get("/oasis")
+            self.assertIn(f"/theme{i}.css", page.text)
+            if i > 5:
+                self.assertIn("/static/css/guest.css", page.text)
+                self.assertIn('action="/oasis/search"', page.text)
+                self.assertIn(f"/oasis/book/{self.room}", page.text)
+        for slug, admin in [("oasis", self.admin), ("garden", self.hall)]:
+            html = admin.get(f"/{slug}/admin/desk?tab=design").text
+            choices = " ".join(re.findall(r'name="design_theme"[^>]*', html))
+            self.assertEqual(
+                re.findall(r'value="(\d+)"', choices), list(map(str, range(1, 11)))
+            )
+        self.assertEqual(
+            post(
+                self.admin,
+                "/oasis/admin/update_site",
+                hotel_name="Oasis",
+                booking_success_message="Thanks",
+                theme_id=11,
+            ).status_code,
+            400,
+        )
         post(
             self.admin,
             "/oasis/admin/update_site",

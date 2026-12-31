@@ -7,6 +7,12 @@ struct Editor: View {
     @State private var item: Reservation
     @State private var busy = false
     @State private var confirm = false
+    @State private var review: MoveReview?
+    @State private var refundable = ""
+    @State private var feeReason = ""
+    @State private var returned = ""
+    @State private var confirmReturn = false
+    @State private var reason = ""
     @State private var problem: String?
 
     init(item: Reservation) {
@@ -31,8 +37,9 @@ struct Editor: View {
     private var closed: Bool { ["checked_out", "cancelled"].contains(original.status) }
     private var cancelling: Bool { item.status == "cancelled" }
     private var moved: Bool { item.start != original.start || item.end != original.end || item.slot != original.slot }
-    private var paid: String {
-        item.paid.map { ch in ch.wholeNumberValue.map { String($0) } ?? String(ch) }
+    private var paid: String { normalized(item.paid) }
+    private func normalized(_ text: String) -> String {
+        text.map { ch in ch.wholeNumberValue.map { String($0) } ?? String(ch) }
             .joined().replacingOccurrences(of: "٫", with: ".").replacingOccurrences(of: ",", with: ".")
     }
 
@@ -44,9 +51,25 @@ struct Editor: View {
         return desk.t("Save changes", "حفظ التعديلات")
     }
 
-    private func save() {
-        var changed = item
-        changed.paid = paid
+    private func settlement(_ limit: String) -> some View {
+        Section(desk.t("Refund decision", "قرار الاسترداد") + " · " + limit + " " + item.currency) {
+            TextField(desk.t("Amount to refund", "المبلغ المسترد"), text: $refundable).keyboardType(.decimalPad)
+            TextField(desk.t("Guest-visible reason for any retained fee", "سبب الرسوم المحتجزة للضيف"), text: $feeReason, axis: .vertical)
+            Text(desk.t("Record actual refunds separately after returning the money.", "سجّل المبلغ المسترد بشكل منفصل بعد إعادة المال.")).font(.footnote)
+        }
+    }
+
+    private func save(_ token: String? = nil, repayment: Bool = false) {
+        var changed = repayment ? original : item
+        changed.paid = repayment || cancelling ? original.paid : paid
+        if repayment {
+            changed.refund_payment = normalized(returned)
+        } else if cancelling || token != nil {
+            changed.refundable = refundable.isEmpty ? nil : normalized(refundable)
+            changed.fee_reason = feeReason
+        }
+        changed.review_token = token
+        changed.debt_reason = reason
         guard !changed.paid.isEmpty else {
             problem = desk.t("Enter the amount received.", "أدخل المبلغ المستلم.")
             return
@@ -54,7 +77,7 @@ struct Editor: View {
         busy = true
         Task {
             defer { busy = false }
-            do { try await desk.save(changed) }
+            do { review = try await desk.save(changed) }
             catch { problem = desk.explain(error) }
         }
     }
@@ -63,6 +86,7 @@ struct Editor: View {
         NavigationStack {
             Form {
                 Section(item.room) {
+                    if let times = original.local_times { Text(desk.t("Tripoli", "طرابلس") + " · " + times).font(.subheadline.monospacedDigit()) }
                     LabeledContent(desk.t("Unit", "الوحدة"), value: item.unit)
                     LabeledContent(desk.t("Guests", "الضيوف"), value: String(item.guests))
                     if let value = item.deadline {
@@ -78,7 +102,7 @@ struct Editor: View {
                 if let requests = item.requests, !requests.isEmpty {
                     Section(desk.t("Guest requests", "طلبات الضيوف")) {
                         Text(requests)
-                        if let slug = desk.data?.slug, let url = URL(string: Desk.origin + "/" + slug + "/admin/desk?booking_id=" + String(item.id)) {
+                        if let slug = desk.data?.slug, let url = URL(string: Desk.origin + "/" + slug + "/admin/desk?tab=requests&state=open&booking_id=" + String(item.id)) {
                             Link(desk.t("Review proof and respond in Safari", "عرض الإثبات والرد في سفاري"), destination: url)
                         }
                     }
@@ -117,14 +141,31 @@ struct Editor: View {
                     }
                     HStack {
                         Text(desk.t("Total received", "إجمالي المقبوض"))
-                        TextField("0", text: $item.paid).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        TextField("0", text: $item.paid).disabled(cancelling).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                         Text(item.currency)
                     }
-                    if cancelling {
-                        Text(desk.t("Reconcile any refund before setting paid to zero. The app does not transfer funds.",
-                                    "سوِّ أي مبلغ مسترد قبل تصفير المدفوع. التطبيق لا يحوّل أموالاً.")).font(.footnote)
+                    if item.status == "checked_out" {
+                        TextField(desk.t("Reason if balance remains", "سبب المغادرة برصيد مستحق"), text: $reason)
                     }
                 }.disabled(closed)
+                if cancelling && !closed && original.can_settle == true && (Double(original.paid) ?? 0) > 0 {
+                    settlement(original.paid)
+                }
+                if let due = original.refund_due, original.can_settle == true {
+                    Section(desk.t("Refunds", "الاسترداد")) {
+                        LabeledContent(desk.t("Retained fee", "رسوم محتجزة"), value: original.retained_fee ?? "0")
+                        LabeledContent(desk.t("Refunded", "المسترد"), value: original.refund_paid ?? "0")
+                        LabeledContent(desk.t("Refund due", "المتبقي للاسترداد"), value: due)
+                        if (Double(due) ?? 0) > 0 {
+                            TextField(desk.t("Amount just returned", "المبلغ المعاد الآن"), text: $returned).keyboardType(.decimalPad)
+                            Button(desk.t("Record refund", "تسجيل الاسترداد")) { confirmReturn = true }
+                                .disabled(busy || returned.isEmpty)
+                                .confirmationDialog(desk.t("Confirm money returned", "تأكيد إعادة المبلغ"), isPresented: $confirmReturn) {
+                                    Button(returned + " " + item.currency) { save(repayment: true) }
+                                }
+                        }
+                    }
+                }
                 if !closed {
                     Button(actionTitle, role: cancelling ? .destructive : nil) { confirm = true }
                         .disabled(busy || item.name.isEmpty)
@@ -142,6 +183,26 @@ struct Editor: View {
                 Button(actionTitle, role: cancelling ? .destructive : nil) { save() }
             } message: {
                 Text(item.name + " · " + desk.label(item.status) + " · " + paid + " " + item.currency)
+            }
+            .sheet(item: $review) { quote in
+                NavigationStack {
+                    Form {
+                        let labels = [desk.t("Total", "الإجمالي"), desk.t("Discount", "الخصم"), desk.t("Balance", "المتبقي")]
+                        ForEach(labels.indices, id: \.self) { index in
+                            LabeledContent(labels[index], value: quote.old[index] + " → " + quote.new[index] + " " + quote.currency)
+                        }
+                        if quote.length { Text(desk.t("Override stay length", "تجاوز مدة الإقامة")) }
+                        if quote.capacity { Text(desk.t("Override capacity", "تجاوز السعة")) }
+                        if let excess = quote.excess, (Double(excess) ?? 0) > 0 {
+                            settlement(excess)
+                        }
+                        Button(desk.t("Accept and save", "موافقة وحفظ")) {
+                            review = nil
+                            save(quote.token)
+                        }
+                        Button(desk.t("Back", "رجوع")) { review = nil }
+                    }.navigationTitle(desk.t("Review changes", "مراجعة التعديلات"))
+                }
             }
             .alert(desk.t("Unable to save", "تعذر الحفظ"),
                    isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {

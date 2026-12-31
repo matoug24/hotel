@@ -8,7 +8,7 @@
 <thead><tr><th>{{ tr("Code","الرمز") }}</th><th>{{ tr("Guest","الضيف") }}</th><th>{{ tr("Arrival","الوصول") }}</th><th>{{ tr("Status","الحالة") }}</th><th>{{ tr("Paid / total","المدفوع / الإجمالي") }}</th></tr></thead>
 <tbody>{% for b in bookings[:50] %}<tr><td><a href="/{{ config.extension }}/admin/edit_booking/{{ b.id }}">{{ b.booking_code }}</a></td>
 <td>{{ b.guest_name }} <bdi>{{ b.guest_phone or '' }}</bdi></td><td>{{ b.check_in.date() }}</td>
-<td>{{ status_label(b.status) }}</td><td><bdi>{{ b.deposit_amount }} / {{ b.total_price }} {{ config.currency }}</bdi></td></tr>
+<td>{{ status_label(b.closure_label) }}</td><td><bdi>{{ b.deposit_amount }} / {{ b.total_price }} {{ config.currency }}</bdi></td></tr>
 {% else %}<tr><td colspan="5">{{ tr("No reservations found","لا توجد حجوزات") }}</td></tr>{% endfor %}</tbody></table></div>
 {% if page>1 %}<a href="?q={{ q|urlencode }}&page={{ page-1 }}">{{ tr("Previous","السابق") }}</a>{% endif %}
 {{ page }}

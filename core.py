@@ -21,6 +21,7 @@ from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
 import models
+import presentation
 from database import get_db
 from dates import get_current_time
 
@@ -57,6 +58,19 @@ import localization
 templates = Jinja2Templates(
     directory="templates", context_processors=[localization.context]
 )
+PROPERTY_THEMES = {
+    1: ("Standard Blue", "الأزرق الكلاسيكي"),
+    2: ("Sunset Luxury", "ألوان الغروب"),
+    3: ("Tropical Vibes", "استوائي"),
+    4: ("Modern Minimalist (B&W)", "أبيض وأسود"),
+    5: ("Historic Classic (Gold)", "ذهبي كلاسيكي"),
+    6: ("Riviera", "ريفيرا"),
+    7: ("Terracotta", "تيراكوتا"),
+    8: ("Midnight", "منتصف الليل"),
+    9: ("Palm Garden", "حديقة النخيل"),
+    10: ("Studio", "استوديو"),
+}
+templates.env.globals.update(property_themes=PROPERTY_THEMES, website=presentation)
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 
 # --- LIMITER INSTANCE ---
@@ -177,6 +191,11 @@ def validate_and_save_image(
             )
             os.makedirs(os.path.dirname(destination), exist_ok=True)
             img.save(destination, quality=85, optimize=True)
+            if target_type in {"hero", "room"}:
+                for width in (960, 480):
+                    if img.width > width:
+                        img.thumbnail((width, img.height), Image.Resampling.LANCZOS)
+                        img.save(f"{destination}.{width}.webp", "WEBP", quality=82)
     except (ValueError, OSError, Image.DecompressionBombError):
         raise HTTPException(400, "Use a valid JPEG, WebP or PNG under 24 megapixels")
 
@@ -330,6 +349,7 @@ def process_expired_bookings(db: Session, config_id: Optional[int] = None):
         if config_id:
             query = query.filter_by(site_config_id=config_id)
         for booking in query.with_for_update(skip_locked=True):
+            booking.terms = {**(booking.terms or {}), "closure": "expired"}
             booking.status = "cancelled"
             log_activity(
                 db,

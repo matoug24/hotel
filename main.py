@@ -137,8 +137,9 @@ async def form_error(request, exc):
         return JSONResponse(
             {"detail": locale_context(request)["message"](detail)}, status_code=code
         )
+    branding = getattr(request.state, "listing_brand", {})
     return templates.TemplateResponse(
-        request=request, name="error.html", context={"detail": detail}, status_code=code
+        request=request, name="error.html", context={"detail": detail, **branding}, status_code=code
     )
 
 

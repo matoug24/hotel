@@ -60,6 +60,7 @@ def record(conn, booking, kind, amount=None):
             site_config_id=booking.site_config_id,
             booking_id=booking.id,
             kind=kind,
+            schedule_revision=booking.schedule_revision or 0,
             visible=policy.allows("feed", kind),
             payment=f"{amount:.3f} {currency}" if amount else None,
             created=now,
@@ -121,6 +122,33 @@ def created(mapper, conn, b):
     record(conn, b, "request" if b.status == "pending" else "created")
 
 
+@event.listens_for(Booking, "before_update")
+def revise_schedule(mapper, conn, b):
+    attrs = inspect(b).attrs
+    if any(
+        attrs[key].history.has_changes()
+        for key in ("check_in", "check_out", "room_type_id", "hold_until")
+    ):
+        b.schedule_revision = (b.schedule_revision or 0) + 1
+
+
+def obsolete(notice, b, now):
+    if (
+        notice.kind in {"arrival", "balance", "reminder", "request", "confirmed"}
+        and notice.schedule_revision != b.schedule_revision
+    ):
+        return True
+    if notice.kind in {"request", "reminder"}:
+        return b.status != "pending" or not b.hold_until or b.hold_until <= now
+    if notice.kind in {"arrival", "balance", "confirmed"}:
+        return (
+            b.status != "confirmed"
+            or (notice.kind != "confirmed" and b.check_in <= now.replace(tzinfo=None))
+            or (notice.kind == "balance" and b.total_price <= b.deposit_amount)
+        )
+    return False
+
+
 @event.listens_for(Booking, "after_update")
 def updated(mapper, conn, b):
     attrs = inspect(b).attrs
@@ -156,7 +184,11 @@ def reminders():
                 Booking.hold_until > now,
                 Booking.hold_until <= now + timedelta(minutes=30),
                 ~select(Notice.id)
-                .where(Notice.booking_id == Booking.id, Notice.kind == "reminder")
+                .where(
+                    Notice.booking_id == Booking.id,
+                    Notice.schedule_revision == Booking.schedule_revision,
+                    Notice.kind == "reminder",
+                )
                 .exists(),
             )
             .with_for_update(skip_locked=True)
@@ -173,7 +205,11 @@ def reminders():
                 Booking.check_in
                 <= check + timedelta(hours=24 if kind == "arrival" else 48),
                 ~select(Notice.id)
-                .where(Notice.booking_id == Booking.id, Notice.kind == kind)
+                .where(
+                    Notice.booking_id == Booking.id,
+                    Notice.schedule_revision == Booking.schedule_revision,
+                    Notice.kind == kind,
+                )
                 .exists(),
             )
             if kind == "balance":
@@ -335,6 +371,7 @@ def dispatch_one(client):
             and user.role == "admin"
             and user.session_version == device.version
             and user.site_config_id == notice.site_config_id
+            and not obsolete(notice, booking, now)
             and notice.created > now - timedelta(hours=1)
             and (
                 notice.kind not in {"request", "reminder"}
@@ -492,6 +529,46 @@ def capacity(db, policy, site_id, now):
     )
 
 
+REASONS = {
+    "outdated": ("Booking or deadline changed", "تغيّر الحجز أو الموعد"),
+    "policy": ("Channel disabled", "القناة معطلة"),
+    "offline": ("Provider unavailable", "مزود الخدمة غير متاح"),
+    "consent": ("Contact preference changed", "تغيّر تفضيل التواصل"),
+    "timeout": ("Delivery window passed", "انتهت مهلة الإرسال"),
+    "limit": ("Message limit reached", "تم بلوغ حد الرسائل"),
+    "failed": ("Provider delivery failed", "فشل تسليم الرسالة"),
+    "unknown": ("Delivery not confirmed", "لم يتم تأكيد التسليم"),
+}
+
+
+def blocked_reason(db, row, notice, b, now):
+    opts = b.config.options
+    policy = effective(db, b.config)
+    if notice.site_config_id != b.site_config_id or obsolete(notice, b, now):
+        return "outdated"
+    if notice.created < now - timedelta(hours=2):
+        return "timeout"
+    if not policy.allows(row.channel, notice.kind):
+        return "policy"
+    if row.recipient == "guest":
+        if b.terms.get("updates") != row.channel or opts.get("channel") != row.channel:
+            return "consent"
+    elif not (
+        (row.channel == "email" and opts.get("alerts"))
+        or (
+            row.channel == "whatsapp"
+            and notice.kind == "request"
+            and opts.get("admin_whatsapp")
+        )
+    ):
+        return "policy"
+    if not channel_ready(row.channel):
+        return "offline"
+    if row.channel == "whatsapp" and not capacity(db, policy, b.site_config_id, now):
+        return "limit"
+    return None
+
+
 def send_update():
     with SessionLocal() as db:
         now = get_current_time()
@@ -506,45 +583,8 @@ def send_update():
             return False
         notice = db.get(Notice, row.notice_id)
         b = db.get(Booking, notice.booking_id)
-        opts = b.config.options
-        policy = effective(db, b.config)
-        if (
-            notice.site_config_id != b.site_config_id
-            or not policy.allows(row.channel, notice.kind)
-            or not channel_ready(row.channel)
-            or (
-                row.recipient == "admin"
-                and not (
-                    (row.channel == "email" and opts.get("alerts"))
-                    or (
-                        row.channel == "whatsapp"
-                        and notice.kind == "request"
-                        and opts.get("admin_whatsapp")
-                    )
-                )
-            )
-            or (
-                row.recipient == "guest"
-                and (
-                    (b.terms or {}).get("updates") != row.channel
-                    or opts.get("channel") != row.channel
-                )
-            )
-            or (
-                notice.kind in ("request", "reminder")
-                and (b.status != "pending" or b.hold_until <= now)
-            )
-            or (
-                notice.kind in ("arrival", "balance", "confirmed")
-                and b.status != "confirmed"
-            )
-            or (notice.kind == "balance" and b.total_price <= b.deposit_amount)
-            or notice.created < now - timedelta(hours=2)
-            or (
-                row.channel == "whatsapp"
-                and not capacity(db, policy, b.site_config_id, now)
-            )
-        ):
+        row.reason = blocked_reason(db, row, notice, b, now)
+        if row.reason:
             row.state = "skipped"
         else:
             try:
@@ -557,5 +597,6 @@ def send_update():
                 row.due = now + timedelta(seconds=30 * 2**row.attempts)
                 if row.attempts >= 6:
                     row.state = "failed"
+                    row.reason = "failed"
         db.commit()
         return True

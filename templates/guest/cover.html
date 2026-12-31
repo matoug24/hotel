@@ -1,0 +1,14 @@
+<div class="scenery">
+  {% set first=covers[0] if covers else none %}
+  {% set focus=photo_info.get(first.id|string,{}).get('focus','center') if first and hero_images else 'center' %}
+  <img class="lead-photo" src="{{ first.image_url if first else '/static/venue.svg' }}" srcset="{{ website.variants(first.image_url) if first else '' }}" sizes="100vw" alt="{{ name }}" style="object-position:{{ focus }}" fetchpriority="high">
+  {% if covers|length>1 and config.theme_id==9 %}<img class="secondary" src="{{ covers[1].image_url }}" alt="">{% endif %}
+</div>
+{% if covers|length>1 %}
+<div class="slide-controls" dir="ltr">
+<button data-slide="-1" aria-label="{{ tr('Previous','السابق') }}">‹</button>
+{% for img in covers %}<button data-slide-url="{{ img.image_url }}" data-srcset="{{ website.variants(img.image_url) }}" data-focus="{{ photo_info.get(img.id|string,{}).get('focus','center') if hero_images else 'center' }}" aria-label="{{ tr('Photo','صورة') }} {{ loop.index }}" aria-pressed="{{ 'true' if loop.first else 'false' }}"></button>{% endfor %}
+<button data-slide="1" aria-label="{{ tr('Next','التالي') }}">›</button>
+<button data-pause aria-label="{{ tr('Pause or play','إيقاف أو تشغيل') }}">Ⅱ</button>
+</div>
+{% endif %}

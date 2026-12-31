@@ -1,0 +1,3 @@
+<div class="table-responsive"><table class="table table-sm"><thead><tr>{% for en,ar in [('Date','التاريخ'),('Base','الأساسي'),('Factor','المعامل'),('Adjusted','المعدّل'),('Discount %','الخصم %'),('Final','النهائي')] %}<th>{{ tr(en,ar) }}</th>{% endfor %}</tr></thead>
+<tbody>{% for line in pricing.lines %}<tr>{% for key in ['day','base','factor','adjusted','percent','total'] %}<td>{{ line[key] }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+<p>{{ tr('Extras','الإضافات') }} {{ pricing.extras }} · {{ tr('Total','الإجمالي') }} {{ pricing.total }} {{ config.currency }}</p>

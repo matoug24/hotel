@@ -2,6 +2,7 @@
 <a href="/{{ config.extension }}/admin#requests" onclick="location.reload()">{{ tr("Reservations changed. Refresh the requests list.","تغيّرت الحجوزات. حدّث قائمة الطلبات.") }}</a>
 </div>
 <a id="reviewCount" hidden class="alert alert-warning" href="/{{ config.extension }}/admin/desk">{{ tr("Guest requests awaiting review","طلبات الضيوف بانتظار المراجعة") }} <b></b></a>
+<p id="staleNotice" role="alert" hidden>{{ tr("Updates unavailable. Refresh before acting.","تعذر التحديث. حدّث الصفحة قبل المتابعة.") }}</p>
 <script>
 {
     const pending={{ new_requests_count }};
@@ -9,7 +10,8 @@
     const updateCounts=async()=>{
         try {
             const response=await fetch('/{{ config.extension }}/admin/api/requests');
-            if(response.redirected || !response.ok) return;
+            if(response.redirected || !response.ok)throw Error();
+            document.getElementById('staleNotice').hidden=true;
             const data=await response.json();
             if(data.disabled){
                 document.getElementById('requestNotice').hidden=true;
@@ -25,7 +27,7 @@
                 document.getElementById('requestNotice').hidden=false;
                 document.querySelector('#tab-requests .badge').textContent=data.count;
             }
-        } catch { /* Try again at the next interval. */ }
+        } catch { document.getElementById('staleNotice').hidden=false; }
     };updateCounts();setInterval(updateCounts,30000);
 }
 </script>

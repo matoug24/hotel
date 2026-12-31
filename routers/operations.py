@@ -1,4 +1,6 @@
 import io
+from backup import last_backup, backup_health
+from retention import estimate
 import re
 import secrets
 from datetime import date, datetime, timedelta
@@ -13,14 +15,21 @@ from sqlalchemy.orm import Session
 
 import models as m
 import notifications
-from core import log_activity, templates, verify_hotel_admin, verify_owner
+import presentation
+from core import (
+    PROPERTY_THEMES,
+    log_activity,
+    templates,
+    verify_hotel_admin,
+    verify_owner,
+)
 from database import get_db
 from dates import LIBYA_TZ, get_current_time
 from domains import PLATFORM
 from guest_tools import available, phone
 from notification_policy import CHANNELS, effective, platform
-from inventory import OCCUPYING_STATUSES
-from routers.admin import require_admin
+from inventory import OCCUPYING_STATUSES, zero_offer, record_payment
+from routers.admin import require_admin, validate_payment
 from routers.public import logo
 
 router = APIRouter()
@@ -98,6 +107,8 @@ def desk(
     request: Request,
     extension: str,
     tab: str = "requests",
+    message_page: int = 1,
+    request_page: int = 1,
     booking_id: int | None = None,
     start: date | None = None,
     end: date | None = None,
@@ -106,7 +117,16 @@ def desk(
 ):
     site = auth["config"]
     today = get_current_time().date()
-    if tab not in ("requests", "units", "help", "design", "sales", "rules", "sessions"):
+    if tab not in (
+        "messages",
+        "requests",
+        "units",
+        "help",
+        "design",
+        "sales",
+        "rules",
+        "sessions",
+    ):
         raise HTTPException(404)
     if auth["user"].role != "admin":
         if tab == "requests":
@@ -120,9 +140,6 @@ def desk(
         and notifications.channel_ready(channel),
         admin_wa_enabled=policy.allows("whatsapp", "request")
         and notifications.channel_ready("whatsapp"),
-        sorted_images=lambda c: sorted(
-            c.images, key=lambda i: c.options.get("order", {}).get(str(i.id), 10000)
-        ),
         config=site,
         user=auth["user"],
         tab=tab,
@@ -130,18 +147,151 @@ def desk(
         otp_ready=available(),
         opts=site.options,
     )
-    if tab == "sales":
-        ctx["report"] = report(db, site, start or today.replace(day=1), end or today)
-    if tab == "requests":
-        ctx["actions"] = (
-            db.query(m.GuestAction, m.Booking)
-            .join(m.Booking, m.Booking.id == m.GuestAction.booking_id)
-            .filter(m.Booking.site_config_id == site.id)
-            .filter(m.Booking.id == booking_id if booking_id is not None else True)
-            .order_by((m.GuestAction.result == "open").desc(), m.GuestAction.id.desc())
-            .limit(200)
+    if tab == "units":
+        ctx["arrivals"] = dict(
+            db.query(m.Booking.room_unit_id, func.min(m.Booking.check_in))
+            .filter(
+                m.Booking.site_config_id == site.id,
+                m.Booking.status.in_(["pending", "confirmed"]),
+                m.Booking.check_in >= get_current_time().replace(tzinfo=None),
+            )
+            .group_by(m.Booking.room_unit_id)
             .all()
         )
+        ctx["blocks"] = (
+            db.query(m.MaintenanceBlock)
+            .filter(
+                m.MaintenanceBlock.room_type_id.in_([r.id for r in site.rooms]),
+                m.MaintenanceBlock.end_date >= today,
+            )
+            .all()
+        )
+    if tab == "messages":
+        page = max(1, min(1000000, message_page))
+        ctx["message_page"] = page
+        ctx["reasons"] = notifications.REASONS
+        ctx["event_names"] = notifications.LABELS
+        ctx["messages"] = (
+            db.query(m.Outbound, m.Notice, m.Booking)
+            .join(m.Notice, m.Notice.id == m.Outbound.notice_id)
+            .join(m.Booking, m.Booking.id == m.Notice.booking_id)
+            .filter(
+                m.Booking.site_config_id == site.id,
+                m.Notice.site_config_id == site.id,
+                m.Outbound.state.in_(["failed", "skipped"]),
+            )
+            .order_by(m.Outbound.follow_up.is_not(None), m.Outbound.id.desc())
+            .offset((page - 1) * 50)
+            .limit(51)
+            .all()
+        )
+    if tab == "design":
+        draft = site.options.get("website_draft", {})
+        ctx["opts"] = {**site.options, **draft}
+        ctx["editing_theme"] = draft.get("design_theme", site.theme_id)
+        ctx["sorted_images"] = sorted(
+            site.images,
+            key=lambda i: ctx["opts"].get("order", {}).get(str(i.id), 10000),
+        )
+    if tab == "sales":
+        ctx["refunds"] = (
+            db.query(m.Booking)
+            .filter(
+                m.Booking.site_config_id == site.id,
+                m.Booking.refund_approved > m.Booking.refund_paid,
+            )
+            .order_by(m.Booking.id)
+            .all()
+        )
+        ctx["debts"] = (
+            db.query(m.Booking)
+            .filter(
+                m.Booking.site_config_id == site.id,
+                m.Booking.status == "checked_out",
+                m.Booking.total_price > m.Booking.deposit_amount,
+            )
+            .order_by(m.Booking.check_out)
+            .all()
+        )
+        ctx["report"] = report(db, site, start or today.replace(day=1), end or today)
+    if tab == "requests":
+        kind = request.query_params.get("kind", "")
+        state = request.query_params.get("state", "")
+        sort = request.query_params.get("sort", "oldest")
+        ensure(
+            kind in ("", "proof", "changes", "change", "cancel")
+            and state in ("", "open", "accepted", "declined")
+            and sort in ("oldest", "deadline", "newest")
+        )
+        page = max(1, min(100000, request_page))
+        A = m.GuestAction
+        query = action_rows(db, site)
+        if booking_id:
+            query = query.filter(m.Booking.id == booking_id)
+        if state:
+            query = query.filter(A.result == state)
+        if kind:
+            query = query.filter(
+                A.kind != "proof" if kind == "changes" else A.kind == kind
+            )
+        if not booking_id:
+            batch_heads = (
+                db.query(func.min(A.id)).filter(A.batch.is_not(None)).group_by(A.batch)
+            )
+            query = query.filter((A.batch == None) | A.id.in_(batch_heads))
+        ordering = {
+            "oldest": A.created,
+            "newest": A.created.desc(),
+            "deadline": m.Booking.hold_until.asc().nullslast(),
+        }[sort]
+        ctx.update(
+            action_count=query.count(),
+            request_page=page,
+            kind=kind,
+            state=state,
+            sort=sort,
+            booking_id=booking_id,
+        )
+        ctx["actions"] = (
+            query.order_by((A.result == "open").desc(), ordering, A.id)
+            .offset((page - 1) * 30)
+            .limit(30)
+            .all()
+        )
+        batches = {a.batch for a, b in ctx["actions"] if a.batch}
+        groups = {}
+        if batches:
+            for a, b in (
+                action_rows(db, site)
+                .filter(m.GuestAction.batch.in_(batches))
+                .order_by(m.Booking.id)
+            ):
+                groups.setdefault(a.batch, []).append((a, b))
+        ctx["groups"] = groups
+        visible = []
+        seen = set()
+        for action, booking in ctx["actions"]:
+            if action.batch:
+                if action.batch in seen:
+                    continue
+                seen.add(action.batch)
+                action, booking = groups[action.batch][0]
+            visible.append((action, booking))
+        ctx["actions"] = visible
+        open_proofs = [
+            a for a, b in ctx["actions"] if a.kind == "proof" and a.result == "open"
+        ]
+        ctx["matches"] = {}
+        if open_proofs:
+            entries = available_payments(
+                db, site.id, [a.booking_id for a in open_proofs]
+            ).all()
+            for action in open_proofs:
+                ctx["matches"][action.id] = [
+                    p
+                    for p in entries
+                    if p.booking_id == action.booking_id and p.created > action.created
+                ]
     if tab == "help":
         ctx["tickets"] = (
             db.query(m.Ticket)
@@ -176,8 +326,13 @@ def export(
             "Guest",
             "Phone",
             "Value",
-            "Received",
+            "Applied to booking",
             "Currency",
+            "Retained fee",
+            "Refunded",
+            "Refund due",
+            "Net received",
+            "Group",
         ]
     )
 
@@ -198,13 +353,18 @@ def export(
                     b.booking_code,
                     b.check_in,
                     b.check_out,
-                    b.status,
+                    b.closure_label,
                     b.room.name,
                     b.guest_name,
                     b.guest_phone,
                     b.total_price,
                     b.deposit_amount,
                     site.currency,
+                    b.retained_fee,
+                    b.refund_paid,
+                    b.refund_due,
+                    b.net_received,
+                    b.group_code,
                 ]
             ]
         )
@@ -250,13 +410,163 @@ def qr(extension: str, auth=Depends(admin)):
     )
 
 
+def website_preview(request, site, db, f):
+    from types import SimpleNamespace
+    from dates import parse_hall_datetimes, parse_hotel_datetimes
+    from inventory import price_record, payment_terms, minimum_payment
+
+    request.state.public_path = "/" + site.extension
+    request.state.staff_login = f"/{site.extension}/login"
+    rooms = [r for r in site.rooms if r.is_active]
+    hall = site.site_type == "hall"
+    order = site.options.get("order", {})
+    ctx = dict(
+        config=site,
+        preview=True,
+        rooms=rooms,
+        logo_url=logo(site.extension),
+        hero_images=sorted(site.images, key=lambda i: order.get(str(i.id), len(order))),
+    )
+    page = f.get("preview_page", "home")
+    name = "index1.html"
+    if page != "home":
+        room = next(
+            (r for r in rooms if str(r.id) == f.get("preview_room")),
+            rooms[0] if rooms else None,
+        )
+        if not room:
+            raise HTTPException(
+                400, "Add an active room or session first. أضف غرفة أو فترة نشطة"
+            )
+        ctx.update(room=room, rooms=[r for r in rooms if r != room])
+        name = "guest/space.html"
+        if page in ("receipt", "checkout", "rates"):
+            try:
+                first = date.fromisoformat(
+                    f.get("preview_start")
+                    or str(get_current_time().date() + timedelta(days=7))
+                )
+                if hall:
+                    start, end = parse_hall_datetimes(
+                        str(first), room.session_type, site
+                    )
+                else:
+                    last = f.get("preview_end") or str(
+                        first + timedelta(days=site.options.get("minimum", 1))
+                    )
+                    start, end = parse_hotel_datetimes(str(first), last, site)
+                    ensure(0 <= (end - start).days <= 366 and end > start)
+            except (ValueError, OverflowError):
+                raise HTTPException(400, "Review preview dates. راجع تواريخ المعاينة")
+            extras = [
+                v
+                for k, v in site.options.get("catalog", {}).items()
+                if k in f.getlist("preview_extra")
+            ]
+            pricing = price_record(db, room, start, end, extras)
+            total = Decimal(pricing["total"])
+            room.dynamic_total = total
+            ctx.update(
+                pricing=pricing,
+                guest={},
+                check_in=start.isoformat(),
+                check_out=end.isoformat(),
+                display_date=str(first),
+                prefill_check_in=first,
+                prefill_check_out=end.date(),
+                prefill_guests=1,
+                quantity=1,
+                preview_min=minimum_payment(payment_terms(site), total, site.currency),
+            )
+            name = "hall_booking.html" if hall else "booking.html"
+            if page == "rates":
+                name = "rate_preview.html"
+            if page == "receipt":
+                name = "success.html"
+                b = SimpleNamespace(
+                    id=0,
+                    booking_code="PREVIEW",
+                    room=room,
+                    guest_name="Guest · ضيف",
+                    guests_count=1,
+                    check_in=start,
+                    check_out=end,
+                    calendar_start=start.isoformat(),
+                    calendar_end=end.isoformat(),
+                    closure_label="confirmed",
+                    receipt_status="confirmed",
+                    display_status="confirmed",
+                    terms=payment_terms(site),
+                    total_price=total,
+                    deposit_amount=total,
+                    balance_due=0,
+                    actions=[],
+                )
+                ctx.update(bookings=[b], total_cost=total, receipt_path="#")
+    return templates.TemplateResponse(request=request, name=name, context=ctx)
+
+
 @router.post("/{extension}/admin/design")
 async def design(
     request: Request, extension: str, auth=Depends(admin), db: Session = Depends(get_db)
 ):
     site = auth["config"]
     f = await request.form()
-    opts = dict(site.options)
+    opts = {}
+    action = f.get("action", "save")
+    ensure(action in {"draft", "preview", "save", "discard"})
+    db.refresh(site, with_for_update=True)
+    if action == "preview" and f.get("preview_version") == "live":
+        return website_preview(request, site, db, f)
+
+    def advance():
+        if f.get("revision", "") != site.options.get("editor_revision", ""):
+            raise HTTPException(
+                409,
+                "Website changed in another tab. Copy your edits and reload. تم تعديل الموقع، انسخ تعديلاتك وأعد التحميل",
+            )
+        site.options = {**site.options, "editor_revision": secrets.token_hex(12)}
+
+    if action == "discard":
+        advance()
+        site.options = {k: v for k, v in site.options.items() if k != "website_draft"}
+        db.commit()
+        return go(site, "design")
+    theme = f.get("design_theme", str(site.theme_id or 1))
+    ensure(theme in {str(n) for n in PROPERTY_THEMES})
+    if "design_theme" in f:
+        opts["website"] = presentation.read_design(site, f)
+        offers = []
+        room_ids = {str(room.id) for room in site.rooms}
+        columns = [f.getlist("promo_" + k) for k in ("room", "start", "end", "percent")]
+        ensure(len({len(column) for column in columns}) == 1)
+        for target, start, end, percent in zip(*columns):
+            ensure(not target or target in room_ids)
+            ensure(
+                re.fullmatch(r"[0-9]{1,2}(?:\.[0-9]{1,2})?", percent)
+                and Decimal(percent) > 0
+            )
+            try:
+                first, last = date.fromisoformat(start), date.fromisoformat(end)
+            except ValueError:
+                raise HTTPException(400, "Check offer dates")
+            ensure(first <= last)
+            offers.append(
+                dict(
+                    room=int(target) if target else None,
+                    start=first.isoformat(),
+                    end=last.isoformat(),
+                    percent=percent,
+                )
+            )
+        warning = zero_offer(db, site, offers)
+        if warning:
+            room, day = warning
+            raise HTTPException(
+                400,
+                f"{room.name} · {day} · Discount rounds the rate to zero. Reduce the discount. الخصم يجعل السعر صفراً. خفّض نسبة الخصم",
+            )
+        opts["discounts"] = offers
     ensure(
         re.fullmatch("#[0-9a-fA-F]{6}", f["color"])
         and f["font"] in {"modern", "classic", "clean"}
@@ -298,21 +608,21 @@ async def design(
     ids = f.getlist("photos")
     ensure(sorted(ids) == sorted(str(i.id) for i in site.images))
     opts["order"] = {v: i for i, v in enumerate(ids)}
-    site.options = opts
-    if f.get("action") == "preview":
-        request.state.public_path = "/" + extension
-        request.state.staff_login = f"/{extension}/login"
-        return templates.TemplateResponse(
-            request=request,
-            name="hall_index.html" if site.site_type == "hall" else "index1.html",
-            context=dict(
-                preview=True,
-                config=site,
-                rooms=[r for r in site.rooms if r.is_active],
-                logo_url=logo(extension),
-                hero_images=sorted(site.images, key=lambda i: opts["order"][str(i.id)]),
-            ),
-        )
+    if action != "preview":
+        advance()
+    if action == "draft":
+        site.options = {
+            **site.options,
+            "website_draft": {**opts, "design_theme": int(theme)},
+        }
+        db.commit()
+        return go(site, "design")
+    site.options = {**site.options, **opts}
+    site.options.pop("website_draft", None)
+    site.theme_id = int(theme)
+    if action == "preview":
+        with db.no_autoflush:
+            return website_preview(request, site, db, f)
     log_activity(db, site.id, auth["user"].username, "Design", extension, "Published")
     db.commit()
     return go(site, "design")
@@ -323,6 +633,7 @@ def rules(
     extension: str,
     mode: str = Form(...),
     amount: Decimal = Form(0, ge=0, le=10000000, decimal_places=3),
+    cutoff_minutes: int | None = Form(None, ge=0, le=43200),
     minimum: int = Form(1, ge=1, le=365),
     weekend: Decimal = Form(1, gt=0, le=10, decimal_places=3),
     buffer: int = Form(0, ge=0, le=720),
@@ -339,6 +650,7 @@ def rules(
     db: Session = Depends(get_db),
 ):
     site = auth["config"]
+    db.refresh(site, with_for_update=True)
     ensure(
         mode in ("any", "fixed", "percent", "full")
         and (mode not in ("fixed", "percent") or amount > 0)
@@ -378,6 +690,9 @@ def rules(
         "mode": mode,
         "amount": str(amount),
         "minimum": minimum,
+        "cutoff_minutes": cutoff_minutes
+        if cutoff_minutes is not None
+        else site.options.get("cutoff_minutes", 0),
         "weekend": str(weekend),
         "day_use": day_use and site.site_type == "resort",
         "day_factor": str(day_factor),
@@ -489,6 +804,133 @@ def support(
     return go(site, "help")
 
 
+@router.post("/{extension}/admin/messages/{message_id}")
+def follow_up(
+    extension: str,
+    message_id: int,
+    note: str = Form(..., max_length=500),
+    auth=Depends(admin),
+    db: Session = Depends(get_db),
+):
+    site = auth["config"]
+    row = (
+        db.query(m.Outbound)
+        .join(m.Notice)
+        .join(m.Booking)
+        .filter(
+            m.Notice.site_config_id == site.id,
+            m.Booking.site_config_id == site.id,
+            m.Outbound.id == message_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if not row:
+        raise HTTPException(404)
+    if row.follow_up or row.state not in ("skipped", "failed"):
+        raise HTTPException(409, "This message is no longer open")
+    ensure(bool(note.strip()))
+    actor = auth["user"].username
+    row.follow_up = f"{get_current_time():%Y-%m-%d %H:%M} · {actor} · {note.strip()}"
+    log_activity(
+        db, site.id, actor, "Follow-up", str(message_id), "Manual contact logged"
+    )
+    db.commit()
+    return go(site, "messages")
+
+
+def available_payments(db, site_id, ids):
+    return (
+        db.query(m.Payment)
+        .filter(
+            m.Payment.site_id == site_id,
+            m.Payment.booking_id.in_(ids),
+            m.Payment.amount > 0,
+            ~db.query(m.GuestAction.id)
+            .filter(m.GuestAction.payment_id == m.Payment.id)
+            .exists(),
+        )
+        .order_by(m.Payment.id)
+    )
+
+
+def action_rows(db, site):
+    return (
+        db.query(m.GuestAction, m.Booking)
+        .join(m.Booking, m.GuestAction.booking_id == m.Booking.id)
+        .filter(m.Booking.site_config_id == site.id)
+    )
+
+
+@router.post("/{extension}/admin/group-proof/{batch}")
+def group_review(
+    extension: str,
+    batch: str,
+    result: str = Form(...),
+    booking_ids: list[int] = Form([]),
+    portions: list[str] = Form([]),
+    transfer: str = Form(""),
+    explanation: str = Form("", max_length=500),
+    auth=Depends(admin),
+    db: Session = Depends(get_db),
+):
+    site = auth["config"]
+    db.refresh(site, with_for_update=True)
+    rows = (
+        action_rows(db, site)
+        .filter(m.GuestAction.batch == batch)
+        .order_by(m.Booking.id)
+        .with_for_update()
+        .all()
+    )
+    if len(rows) < 2 or any(a.result != "open" for a, b in rows):
+        raise HTTPException(409, "Group proof unavailable")
+    ensure(result in ("accepted", "declined"))
+    if result == "accepted":
+        ensure(booking_ids == [b.id for a, b in rows] and len(rows) == len(portions))
+        ensure(
+            all(
+                re.fullmatch(r"[0-9]{1,13}(?:\.[0-9]{1,3})?", s)
+                for s in [transfer, *portions]
+            )
+        )
+        amounts = list(map(Decimal, portions))
+        ensure(sum(amounts) == Decimal(transfer) and min(amounts) > 0)
+        for (action, b), part in zip(rows, amounts):
+            if (
+                not b.group_code
+                or b.group_code != rows[0][1].group_code
+                or b.display_status not in ("pending", "confirmed")
+                or Decimal(action.original["paid"]) != b.deposit_amount
+                or action.original["version"] != b.version
+            ):
+                raise HTTPException(
+                    409,
+                    "Room changed. Review the group before recording payment. تغيّر الحجز، راجع المجموعة",
+                )
+            validate_payment(
+                auth, "confirmed", b.deposit_amount + part, b.total_price, b
+            )
+            b.deposit_amount += part
+            b.status = "confirmed"
+            payment = record_payment(db, b, part, auth)
+            db.flush()
+            action.payment_id = payment.id
+    else:
+        ensure(bool(explanation.strip()))
+    for action, b in rows:
+        action.result = result
+        action.reviewer = auth["user"].username
+        action.explanation = explanation.strip()
+        action.resolved_version = b.version
+        notifications.record(db.connection(), b, "resolved")
+        log_activity(
+            db, site.id, action.reviewer, "Group proof", b.booking_code, result
+        )
+    db.commit()
+    return go(site)
+
+
 def action_for(db, aid, site):
     row = (
         db.query(m.GuestAction, m.Booking)
@@ -519,19 +961,49 @@ def review(
     extension: str,
     aid: int,
     result: str = Form(...),
+    explanation: str = Form("", max_length=500),
+    payment_id: int | None = Form(None),
     auth=Depends(admin),
     db: Session = Depends(get_db),
 ):
     site = auth["config"]
     item, b = action_for(db, aid, site)
-    if item.result != "open":
+    if item.batch or item.result != "open":
         raise HTTPException(409, "Invalid request")
     ensure(result in ("accepted", "declined"))
     if result == "accepted":
-        if item.kind == "cancel" and b.status != "cancelled":
-            raise HTTPException(409, "Cancel the reservation first")
-        if item.kind == "proof" and (b.status == "pending" or not b.deposit_amount):
-            raise HTTPException(409, "Record the manual payment before confirming")
+        if item.kind == "cancel":
+            if b.display_status != "cancelled":
+                raise HTTPException(409, "Cancel the reservation first")
+            b.terms = {**b.terms, "closure": "guest_cancelled"}
+            db.flush()
+        if item.kind == "change" and (
+            not item.original
+            or item.original == b.selection()
+            or b.display_status not in ("pending", "confirmed", "checked_in")
+        ):
+            raise HTTPException(
+                409, "Apply the booking change first. نفّذ تعديل الحجز أولاً"
+            )
+        if item.kind == "proof":
+            matches = available_payments(db, site.id, [b.id]).filter(
+                m.Payment.created > item.created
+            )
+            payments = matches.filter(m.Payment.id == payment_id).all()
+            if (
+                b.status not in ("confirmed", "checked_in", "checked_out")
+                or not b.deposit_amount
+                or len(payments) != 1
+            ):
+                raise HTTPException(
+                    409,
+                    "Select an unmatched payment recorded after the upload. اختر دفعة مسجلة بعد رفع الإثبات",
+                )
+            item.payment_id = payments[0].id
+    elif not explanation.strip():
+        raise HTTPException(400, "Explain the decision to the guest. وضّح السبب للضيف")
+    item.explanation = explanation.strip()
+    item.resolved_version = b.version
     item.result = result
     item.reviewer = auth["user"].username
     notifications.record(db.connection(), b, "resolved")
@@ -636,6 +1108,38 @@ def save_notifications(
     return RedirectResponse(f"/owner/notifications?listing={listing}&saved=1", 303)
 
 
+def impact_records(db, site_id=None):
+    import hashlib
+
+    grouped = {}
+    paid = db.query(m.Booking).filter(
+        m.Booking.status.in_(OCCUPYING_STATUSES), m.Booking.deposit_amount > 0
+    )
+    issues = (
+        db.query(m.Booking, m.GuestAction)
+        .join(m.GuestAction, m.GuestAction.booking_id == m.Booking.id)
+        .filter(m.GuestAction.result == "open")
+    )
+    if site_id:
+        paid = paid.filter(m.Booking.site_config_id == site_id)
+        issues = issues.filter(m.Booking.site_config_id == site_id)
+    for b in paid:
+        grouped.setdefault(b.site_config_id, {"paid": [], "issues": []})["paid"].append(
+            b
+        )
+    for b, a in issues:
+        grouped.setdefault(b.site_config_id, {"paid": [], "issues": []})[
+            "issues"
+        ].append((b, a))
+    for entry in grouped.values():
+        records = (
+            sorted((b.id, b.check_in, b.deposit_amount) for b in entry["paid"]),
+            sorted(a.id for b, a in entry["issues"]),
+        )
+        entry["token"] = hashlib.sha256(repr(records).encode()).hexdigest()
+    return grouped
+
+
 @router.get("/owner/business")
 def business(
     request: Request, db: Session = Depends(get_db), owner=Depends(verify_owner)
@@ -664,6 +1168,13 @@ def business(
         name="business.html",
         context=dict(
             sites=sites,
+            impact=impact_records(db),
+            open_count=db.query(m.Ticket).filter(m.Ticket.answer.is_(None)).count(),
+            backup=last_backup(db.get_bind().url),
+            backup_health=backup_health(db.get_bind().url),
+            retention=estimate(db)
+            if request.query_params.get("retention") == "preview"
+            else None,
             today=today,
             counts=counts,
             storage=storage,
@@ -701,6 +1212,7 @@ def plan(
     until: str = Form(""),
     fee: Decimal = Form(0, ge=0, le=10000000, decimal_places=3),
     suspended: bool = Form(False),
+    confirm_impact: str = Form(""),
     white_label: bool = Form(False),
     allow_domain: bool = Form(False),
     seats: int = Form(5, ge=1, le=1000),
@@ -714,6 +1226,13 @@ def plan(
     site = db.query(m.SiteConfig).filter_by(id=config_id).with_for_update().first()
     if not site:
         raise HTTPException(404)
+    if suspended and not site.suspended:
+        impact = impact_records(db, site.id).get(site.id)
+        if impact and confirm_impact != impact["token"]:
+            raise HTTPException(
+                409,
+                "Review affected records and confirm suspension. راجع الحجوزات والطلبات وأكّد الإيقاف",
+            )
     if plan == "trial" and not until:
         until = str(get_current_time().date() + timedelta(days=14))
     if until:

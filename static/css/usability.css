@@ -1,0 +1,17 @@
+body :is(h1,h2,h3,p,dd,dt,.identity,.content-card,.listing,.steps){overflow-wrap:anywhere;min-width:0}
+body :focus-visible{outline:3px solid currentColor;outline-offset:4px;box-shadow:0 0 0 3px white,0 0 0 6px #161616}
+.stay-mode{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;margin-block:.8rem;font-weight:600}
+.stay-mode select,.price-strip{border:1px solid #64748b;border-radius:.7rem;padding:.8rem;color:#132d34;background:#fff;max-width:100%}
+.price-strip{font-weight:650;line-height:1.6;margin-block:.6rem}
+body .month-grid button.busy{opacity:1;color:#85211b;background:#ffeae7}
+body .month-grid button.free{color:#104731;background:#e5f6ef}
+body .steps a{text-decoration:underline;color:inherit}
+body .month-grid button{font-variant-numeric:tabular-nums;min-width:0}
+body .results #search{margin-block:1rem}
+@media(max-width:767px){
+body .price-strip{position:sticky;bottom:0;z-index:4;font-size:.9rem;box-shadow:0 -4px 16px #14282b12}
+body .month-grid button{padding-inline:0;font-size:.8rem}
+body .steps{flex-wrap:wrap}
+body .date-dialog{max-width:96vw}
+body input,body select{max-width:100%;min-width:0}
+}

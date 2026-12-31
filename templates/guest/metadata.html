@@ -1,0 +1,26 @@
+{% set public_page=page_kind in ['home','space'] and not preview %}
+{% set title=copy_for(room,'name') ~ ' · ' ~ name if page_kind=='space' else name %}
+<title>{{ title }}</title>
+<link rel="icon" href="{{ logo_url or '/static/venue.svg' }}">
+{% if public_page %}
+{% set origin=request.base_url|string|trim('/') %}
+{% set path=public_path ~ ('/space/'~room.id if page_kind=='space' else '') %}
+{% set canonical=origin ~ (path or '/') %}
+{% set desc=(copy_for(room,'description') if page_kind=='space' else copy_for(config,'highlights')) or copy_for(config,'about_description') or name %}
+{% set pictures=room.images if page_kind=='space' else hero_images %}
+{% if not pictures %}{% set pictures=config.images or (rooms|selectattr('images')|map(attribute='images')|first|default([])) %}{% endif %}
+{% set picture=origin ~ (pictures[0].image_url if pictures else logo_url or '/static/venue.svg') %}
+<meta name="description" content="{{ desc|truncate(165) }}">
+<link rel="canonical" href="{{ canonical }}">
+<meta property="og:title" content="{{ title }}">
+<meta property="og:type" content="website">
+<meta property="og:description" content="{{ desc|truncate(165) }}">
+<meta property="og:image" content="{{ picture }}">
+<meta property="og:url" content="{{ canonical }}">
+<meta name="twitter:card" content="summary_large_image">
+{% set schema={'@context':'https://schema.org','@type':('EventVenue' if hall else 'HotelRoom' if page_kind=='space' else 'Resort' if config.site_type=='resort' else 'Hotel'),'url':canonical,'name':title,'description':desc,'image':picture} %}
+{% if address and 'location' not in hidden %}{% set _=schema.update(address=address) %}{% endif %}
+{% if config.contact_phone and 'contact' not in hidden %}{% set _=schema.update(telephone=config.contact_phone) %}{% endif %}
+{% if page_kind=='space' %}{% set _=schema.update(maximumAttendeeCapacity=room.capacity) if hall else schema.update(occupancy={'@type':'QuantitativeValue','maxValue':room.capacity}) %}{% endif %}
+<script type="application/ld+json">{{ schema|tojson }}</script>
+{% else %}<meta name="robots" content="noindex,nofollow">{% endif %}

@@ -161,6 +161,57 @@ class RoomImage(Base):
 
 
 class Booking(Base):
+    refund_approved = Column(Numeric(16, 3), nullable=False, server_default="0")
+    refund_paid = Column(Numeric(16, 3), nullable=False, server_default="0")
+    retained_fee = Column(Numeric(16, 3), nullable=False, server_default="0")
+
+    @property
+    def balance_due(self):
+        """Use booked amounts. Closed reservations carry no payable guest balance."""
+        if self.display_status in ("cancelled", "expired") or (
+            self.status == "pending" and not self.hold_until
+        ):
+            return None
+        return self.total_price - self.deposit_amount
+
+    @property
+    def refund_due(self):
+        return self.refund_approved - self.refund_paid
+
+    @property
+    def net_received(self):
+        return self.deposit_amount + self.retained_fee + self.refund_due
+
+    @property
+    def closure_label(self):
+        return (self.terms or {}).get("closure") or self.display_status
+
+    group_code = Column(String, index=True)
+    schedule_revision = Column(Integer, nullable=False, server_default="0")
+
+    @property
+    def display_status(self):
+        if (
+            self.status == "pending"
+            and self.hold_until
+            and self.hold_until <= get_current_time()
+        ):
+            return "expired"
+        if (
+            self.status == "cancelled"
+            and (self.terms or {}).get("closure") == "expired"
+        ):
+            return "expired"
+        return self.status
+
+    def selection(self):
+        return [
+            self.check_in.isoformat(),
+            self.check_out.isoformat(),
+            self.room_type_id,
+            self.room_unit_id,
+        ]
+
     terms = Column(JSON, nullable=False, server_default="{}")
     actions = relationship("GuestAction", order_by="GuestAction.id")
     __tablename__ = "bookings"
@@ -273,6 +324,7 @@ class MobileSession(Base):
 
 
 class Notice(Base):
+    schedule_revision = Column(Integer, nullable=False, server_default="0")
     visible = Column(Boolean, nullable=False, server_default=true())
     payment = Column(String(64))
     __tablename__ = "notices"
@@ -303,6 +355,11 @@ class Delivery(Base):
 
 
 class GuestAction(Base):
+    batch = Column(String)
+    original = Column(JSON)
+    explanation = Column(Text)
+    resolved_version = Column(Integer)
+    payment_id = Column(Integer, ForeignKey("payment_entries.id"), unique=True)
     __tablename__ = "guest_actions"
     id = Column(Integer, primary_key=True)
     booking_id = Column(Integer, ForeignKey("bookings.id"), nullable=False, index=True)
@@ -336,6 +393,8 @@ class Ticket(Base):
 
 
 class Outbound(Base):
+    reason = Column(String)
+    follow_up = Column(Text)
     sent_at = Column(DateTime(timezone=True), index=True)
     __tablename__ = "outbound"
     id = Column(Integer, primary_key=True)

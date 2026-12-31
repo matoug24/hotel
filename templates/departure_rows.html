@@ -1,0 +1,3 @@
+<details><summary>{{ tr("View departures","عرض المغادرات") }}</summary>
+{% for b in rows %}<p><a href="/{{ config.extension }}/admin/edit_booking/{{ b.id }}">{{ b.booking_code }}</a> · {{ b.check_out.date() }} · {{ b.total_price-b.deposit_amount if balances else b.total_price }} {{ config.currency }}</p>{% endfor %}
+</details>

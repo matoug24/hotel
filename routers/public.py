@@ -2,7 +2,7 @@ import hashlib
 import os
 import re
 import uuid
-from datetime import timedelta
+from datetime import timedelta, timezone
 from math import ceil
 from typing import Optional
 
@@ -12,6 +12,7 @@ from jose import JWTError, jwt
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+import booking_quotes
 import models
 import notifications
 from notification_policy import effective
@@ -28,18 +29,20 @@ from core import (
 )
 from database import get_db
 from dates import (
+    LIBYA_TZ,
+    hold_deadline,
     get_current_time,
     parse_hall_datetimes,
     parse_hotel_datetimes,
     validate_dates,
 )
-from guest_tools import phone_key
+from guest_tools import phone_key, followup_config
 from inventory import (
     Inventory,
-    calculate_price,
+    online_quote,
+    price_record,
     payment_terms,
     room_type_for_config,
-    service_charge,
 )
 
 booking_limit = os.getenv("Booking_limit_per_minute", "5/minute")
@@ -91,35 +94,19 @@ def hotel_home(request: Request, extension: str, db: Session = Depends(get_db)):
             target += "?lang=" + request.query_params["lang"]
         return RedirectResponse(target, 307)
     if not config.is_active or config.suspended:
-        return templates.TemplateResponse("maintenance.html", {"request": request})
+        return templates.TemplateResponse(
+            request=request,
+            name="maintenance.html",
+            context={"config": config, "logo_url": logo(extension)},
+        )
     if os.getenv("TRACK_VISITORS") == "1":
         track_visitor(request, config.id, db)
     logo_path = f"static/uploads/{extension}_logo.png"
     logo_url = f"/{logo_path}" if os.path.exists(logo_path) else None
 
-    # --- ROUTING SPLIT ---
-    if config.site_type == "hall":
-        # Only show active rooms
-        active_rooms = [r for r in config.rooms if r.is_active]
-        return templates.TemplateResponse(
-            "hall_index.html",
-            {
-                "request": request,
-                "config": config,
-                "rooms": active_rooms,
-                "hero_images": sorted(
-                    config.images,
-                    key=lambda i: config.options.get("order", {}).get(str(i.id), 10000),
-                ),
-                "logo_url": logo_url,
-            },
-        )
-
-    # Standard Hotel Logic
     active_rooms = [r for r in config.rooms if r.is_active]
-    indexFile = "index1.html"
     return templates.TemplateResponse(
-        indexFile,
+        "index1.html",
         {
             "request": request,
             "config": config,
@@ -141,7 +128,7 @@ def logo(extension):
 def search_error(request, config):
     return templates.TemplateResponse(
         request=request,
-        name="hall_index.html" if config.site_type == "hall" else "index1.html",
+        name="index1.html",
         context={
             "config": config,
             "rooms": [r for r in config.rooms if r.is_active],
@@ -154,6 +141,58 @@ def search_error(request, config):
         },
         status_code=400,
     )
+
+
+@router.get("/{extension}/space/{room_id}")
+def space(
+    request: Request, extension: str, room_id: int, db: Session = Depends(get_db)
+):
+    config = public_config(extension, db)
+    room = room_type_for_config(db, config.id, room_id)
+    if not room:
+        raise HTTPException(404)
+    return templates.TemplateResponse(
+        request=request,
+        name="guest/space.html",
+        context=dict(
+            config=config,
+            room=room,
+            logo_url=logo(extension),
+            rooms=[r for r in config.rooms if r.is_active and r.id != room.id],
+        ),
+    )
+
+
+def alternative_dates(
+    db, config, start, end, guests=1, session=None, selection=None, quantity=None
+):
+    """Search the next fortnight using one inventory snapshot per room type."""
+    hall = config.site_type == "hall"
+    candidates = []
+    for room in [selection] if selection else config.rooms:
+        if (
+            not room.is_active
+            or not room.capacity
+            or (hall and (room.session_type != session or guests > room.capacity))
+        ):
+            continue
+        needed = quantity or (1 if hall else ceil(guests / room.capacity))
+        if needed <= (config.max_rooms_per_booking or 2):
+            candidates.append(
+                (needed, Inventory(db, room, start, end + timedelta(days=14)))
+            )
+    dates = []
+    for offset in range(1, 15):
+        a, b = start + timedelta(days=offset), end + timedelta(days=offset)
+        try:
+            validate_dates(config, a, b)
+        except ValueError:
+            continue
+        if any(len(window.available(a, b)) >= n for n, window in candidates):
+            dates.append((a.date(), b.date()))
+            if len(dates) == 3:
+                break
+    return dates
 
 
 @router.post("/{extension}/search")
@@ -206,10 +245,12 @@ def hotel_search(
         available = Inventory(db, room, start, end).available(start, end)
         if len(available) >= needed:
             room.needed = needed
-            room.dynamic_total = calculate_price(
+            room.available_count = len(available)
+            room.dynamic_total, room.discount = online_quote(
                 db, config.id, room.id, start, end, needed
             )
-            rooms.append(room)
+            if room.dynamic_total > 0:
+                rooms.append(room)
     return templates.TemplateResponse(
         request=request,
         name="search_results.html",
@@ -219,6 +260,10 @@ def hotel_search(
             "check_in": check_in,
             "check_out": check_out,
             "guests": guests,
+            "duration": (end.date() - start.date()).days,
+            "alternatives": []
+            if rooms
+            else alternative_dates(db, config, start, end, guests),
             "logo_url": logo(extension),
         },
     )
@@ -249,9 +294,12 @@ def hall_search(
     extension: str,
     booking_date: str,
     session_type: str,
+    guests: int = 1,
     db: Session = Depends(get_db),
 ):
     config = public_config(extension, db)
+    if not 1 <= guests <= 10000:
+        return search_error(request, config)
     if config.site_type != "hall":
         raise HTTPException(404)
     try:
@@ -263,19 +311,49 @@ def hall_search(
     for room in config.rooms:
         if (
             room.is_active
+            and (room.capacity or 0) >= guests
             and room.session_type == session_type
             and Inventory(db, room, start, end).available(start, end)
         ):
-            room.dynamic_total = calculate_price(db, config.id, room.id, start, end, 1)
-            rooms.append(room)
+            room.dynamic_total, room.discount = online_quote(
+                db, config.id, room.id, start, end, 1
+            )
+            if room.dynamic_total > 0:
+                rooms.append(room)
+    other_sessions = []
+    if not rooms:
+        for alt in config.rooms:
+            if (
+                not alt.is_active
+                or (alt.capacity or 0) < guests
+                or alt.session_type == session_type
+            ):
+                continue
+            try:
+                a, z = parse_hall_datetimes(booking_date, alt.session_type, config)
+                validate_dates(config, a, z)
+            except ValueError:
+                continue
+            if (
+                Inventory(db, alt, a, z).available(a, z)
+                and online_quote(db, config.id, alt.id, a, z, 1)[0] > 0
+            ):
+                other_sessions.append((alt, a, z))
     return templates.TemplateResponse(
         request=request,
-        name="hall_search_results.html",
+        name="search_results.html",
         context={
             "config": config,
             "rooms": rooms,
             "booking_date": booking_date,
+            "guests": guests,
+            "other_sessions": other_sessions,
             "session_type": session_type,
+            "alternatives": []
+            if rooms
+            else alternative_dates(
+                db, config, start, end, guests=guests, session=session_type
+            ),
             "check_in_iso": start.isoformat(),
             "check_out_iso": end.isoformat(),
             "logo_url": logo(extension),
@@ -341,17 +419,22 @@ def book_page(
     room = room_type_for_config(db, config.id, room_id)
     if not room:
         raise HTTPException(404)
-    today = get_current_time().date()
+    earliest = get_current_time() + timedelta(
+        minutes=config.options.get("cutoff_minutes", 0)
+    )
+    today = earliest.date() + timedelta(days=int(earliest.hour >= 14))
     try:
         start, end = interval(
             config,
             room,
             check_in or str(today),
-            check_out or str(today + timedelta(days=1)),
+            check_out or str(today + timedelta(days=config.options.get("minimum", 1))),
         )
     except ValueError:
         return RedirectResponse(f"{request.state.public_path or '/'}#search", 303)
-    room.dynamic_total = calculate_price(db, config.id, room.id, start, end, 1)
+    room.dynamic_total, room.discount = online_quote(
+        db, config.id, room.id, start, end, 1
+    )
     return booking_form(
         db,
         request,
@@ -380,14 +463,13 @@ def book_confirm(
     check_out: str = Form(...),
     rooms_needed: int = Form(1),
     guests_count: int = Form(1),
+    quote_token: str = Form(""),
     request_key: str = Form(..., pattern="^[a-f0-9]{32}$"),
     db: Session = Depends(get_db),
 ):
     from guest_tools import check_phone
     from localization import language
 
-    config = public_config(extension, db)
-    check_phone(request, config, guest_phone, otp, "book")
     config = public_config(extension, db, lock=True)
     room = room_type_for_config(db, config.id, room_id, for_update=True)
     if not room:
@@ -399,7 +481,9 @@ def book_confirm(
     hall = config.site_type == "hall"
 
     def reject(msg):
-        room.dynamic_total = calculate_price(db, config.id, room.id, start, end, 1)
+        room.dynamic_total, room.discount = online_quote(
+            db, config.id, room.id, start, end, 1
+        )
         return booking_form(
             db,
             request,
@@ -410,7 +494,18 @@ def book_confirm(
             guests_count,
             rooms_needed,
             msg,
-            {"name": guest_name, "phone": guest_phone, "email": guest_email},
+            dict(
+                name=guest_name,
+                phone=guest_phone,
+                email=guest_email,
+                services=[
+                    k for k in services if k in config.options.get("catalog", {})
+                ],
+                removed=any(
+                    k not in config.options.get("catalog", {}) for k in services
+                ),
+                updates=updates,
+            ),
         )
 
     if updates and (
@@ -441,11 +536,51 @@ def book_confirm(
     units = Inventory(db, room, start, end).available(start, end)
     if len(units) < rooms_needed:
         return reject("لم يعد هذا الموعد متاحاً. اختر تاريخاً آخر.")
-    price = calculate_price(db, config.id, room.id, start, end, 1) + service_charge(
-        config, services
+    selected = [k for k in services if k in config.options.get("catalog", {})]
+    snapshot, rate, discount, price = booking_quotes.guest_quote(
+        db, config, room, start, end, rooms_needed, selected
     )
+    if rate <= 0:
+        return reject("Rate unavailable. السعر غير متاح")
+    previous = booking_quotes.read(quote_token)
+    if previous != snapshot or selected != services:
+        return templates.TemplateResponse(
+            request=request,
+            name="guest/requote.html",
+            status_code=409,
+            context=dict(
+                config=config,
+                logo_url=logo(extension),
+                room=room,
+                previous=previous
+                if previous and previous.get("kind") == "guest"
+                else None,
+                current=snapshot,
+                deadline_text=hold_deadline(config, start).strftime("%Y-%m-%d %H:%M"),
+                token=booking_quotes.sign(snapshot),
+                fields=dict(
+                    guest_name=guest_name,
+                    guest_phone=guest_phone,
+                    guest_email=guest_email or "",
+                    updates=updates,
+                    check_in=check_in,
+                    check_out=check_out,
+                    request_key=request_key,
+                    guests_count=guests_count,
+                    rooms_needed=rooms_needed,
+                    room_id=room_id,
+                ),
+            ),
+        )
+    check_phone(request, config, guest_phone, otp, "book")
     bookings = []
-    expiry = get_current_time() + timedelta(hours=config.booking_expiration_hours or 24)
+    expiry = hold_deadline(config, start)
+    if expiry <= get_current_time():
+        return reject("The payment deadline has passed. انتهت مهلة الدفع")
+    group_code = "GRP-" + uuid.uuid4().hex[:16].upper() if rooms_needed > 1 else None
+    pricing = price_record(
+        db, room, start, end, [config.options["catalog"][k] for k in services]
+    )
     remaining = guests_count
     for i, unit in enumerate(units[:rooms_needed]):
         party = ceil(remaining / (rooms_needed - i))
@@ -454,6 +589,7 @@ def book_confirm(
             site_config_id=config.id,
             room_type_id=room.id,
             room_unit_id=unit.id,
+            group_code=group_code,
             booking_code="RES-" + uuid.uuid4().hex[:12].upper(),
             guest_name=guest_name.strip(),
             guest_email=guest_email,
@@ -463,6 +599,8 @@ def book_confirm(
             total_price=price,
             terms={
                 **payment_terms(config),
+                "pricing": [pricing],
+                "discount": str(discount),
                 "services": [config.options["catalog"][k] for k in services],
                 "updates": updates,
                 "language": language(request),
@@ -521,10 +659,16 @@ def issue_receipt(request, config, bookings):
 def show_receipt(request, config, bookings, path):
     now = get_current_time()
     for b in bookings:
-        b.receipt_status = (
-            "expired" if b.status == "pending" and b.hold_until <= now else b.status
-        )
-    pending = next((b for b in bookings if b.receipt_status == "pending"), None)
+        b.calendar_start, b.calendar_end = [
+            LIBYA_TZ.localize(dt).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            for dt in (b.check_in, b.check_out)
+        ]
+        b.receipt_status = b.display_status
+    pending = min(
+        (b for b in bookings if b.receipt_status == "pending"),
+        key=lambda b: b.hold_until,
+        default=None,
+    )
     return templates.TemplateResponse(
         request=request,
         name="success.html",
@@ -533,6 +677,9 @@ def show_receipt(request, config, bookings, path):
             "bookings": bookings,
             "receipt_path": path,
             "pending": pending,
+            "remaining_seconds": max(0, int((pending.hold_until - now).total_seconds()))
+            if pending
+            else 0,
             "total_cost": sum(
                 b.total_price
                 for b in bookings
@@ -547,7 +694,7 @@ def show_receipt(request, config, bookings, path):
 def receipt(
     request: Request, extension: str, receipt_id: str, db: Session = Depends(get_db)
 ):
-    config = public_config(extension, db)
+    config = followup_config(extension, db)
     bookings = receipt_rows(request, config, receipt_id, db)
     return show_receipt(
         request, config, bookings, f"{request.state.public_path}/receipt/{receipt_id}"

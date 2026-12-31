@@ -1,0 +1,8 @@
+{% if has_policies %}
+<section id="policies" class="wrap band">
+  <h2>{{ tr('Services & policies','الخدمات والسياسات') }}</h2>
+  {% for key,label in policies if opts.get(key) or opts.get(key+'_en') %}
+  <details><summary>{{ label }}</summary><p class="lines">{{ opts.get(key+'_en') if lang=='en' and opts.get(key+'_en') else opts.get(key) or opts.get(key+'_en') }}</p></details>
+  {% endfor %}
+</section>
+{% endif %}

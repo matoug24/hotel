@@ -1,1 +1,4 @@
-<!doctype html><html lang="{{ lang }}" dir="{{ direction }}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body>{% include "language.html" %}<main style="text-align:center;margin:12vh auto;font-family:system-ui"><h1>{{ tr("Reservations are paused","الحجوزات متوقفة مؤقتاً") }}</h1><p>{{ tr("Please check back later.","يرجى العودة لاحقاً.") }}</p></main></body></html>
+{% set theme=config.theme_id %}
+{% set brand_name=copy_for(config,'hotel_name') %}
+{% set detail=tr('Please check back later.','يرجى العودة لاحقاً.') %}
+{% include 'error.html' %}

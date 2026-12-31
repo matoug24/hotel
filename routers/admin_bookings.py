@@ -1,0 +1,668 @@
+import uuid
+from decimal import Decimal
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy.orm import Session
+
+import booking_quotes
+import models
+from core import (
+    get_current_time,
+    log_activity,
+    templates,
+    verify_hotel_admin,
+)
+from database import get_db
+from dates import (
+    booking_nights,
+    hold_deadline,
+    parse_hall_datetimes,
+    parse_hotel_datetimes,
+    validate_dates,
+)
+from inventory import (
+    OCCUPYING_STATUSES,
+    calculate_price,
+    money,
+    online_quote,
+    payment_terms,
+    price_record,
+    record_payment,
+    room_type_for_config,
+)
+from routers.admin_common import require_admin
+from routers.admin_inventory import allocation
+from routers.admin_payments import validate_payment
+
+router = APIRouter()
+
+
+@router.get("/{extension}/admin/new_booking", response_class=HTMLResponse)
+def new_booking_page(
+    request: Request,
+    extension: str,
+    context: dict = Depends(verify_hotel_admin),
+    db: Session = Depends(get_db),
+):
+    config = context["config"]
+    rooms = (
+        db.query(models.RoomType)
+        .filter(models.RoomType.site_config_id == config.id)
+        .all()
+    )
+
+    if config.site_type == "hall":
+        return templates.TemplateResponse(
+            "create_booking_hall.html",
+            {
+                "request": request,
+                "config": config,
+                "rooms": rooms,
+                "user": context["user"],
+            },
+        )
+
+    units = (
+        db.query(models.RoomUnit)
+        .join(models.RoomType)
+        .filter(models.RoomType.site_config_id == config.id)
+        .all()
+    )
+    return templates.TemplateResponse(
+        "create_booking.html",
+        {
+            "request": request,
+            "config": config,
+            "rooms": rooms,
+            "units": units,
+            "user": context["user"],
+        },
+    )
+
+
+@router.get("/{extension}/admin/edit_booking/{booking_id}", response_class=HTMLResponse)
+def edit_booking_page(
+    request: Request,
+    extension: str,
+    booking_id: int,
+    context: dict = Depends(verify_hotel_admin),
+    db: Session = Depends(get_db),
+):
+    config = context["config"]
+    booking = (
+        db.query(models.Booking)
+        .filter(
+            models.Booking.id == booking_id, models.Booking.site_config_id == config.id
+        )
+        .first()
+    )
+    if not booking:
+        raise HTTPException(404)
+
+    if config.site_type == "hall":
+        rooms = (
+            db.query(models.RoomType)
+            .filter(models.RoomType.site_config_id == config.id)
+            .all()
+        )
+        # Determine session for pre-fill
+        session_type = booking.room.session_type
+        return templates.TemplateResponse(
+            "edit_booking_hall.html",
+            {
+                "request": request,
+                "config": config,
+                "user": context["user"],
+                "booking": booking,
+                "rooms": rooms,
+                "balance": booking.total_price - booking.deposit_amount,
+                "session_type": session_type,
+            },
+        )
+
+    rooms = (
+        db.query(models.RoomType)
+        .filter(models.RoomType.site_config_id == config.id)
+        .all()
+    )
+    units = (
+        db.query(models.RoomUnit)
+        .filter(models.RoomUnit.room_type_id == booking.room_type_id)
+        .all()
+    )
+    balance = booking.total_price - booking.deposit_amount
+    return templates.TemplateResponse(
+        "edit_booking.html",
+        {
+            "request": request,
+            "config": config,
+            "user": context["user"],
+            "booking": booking,
+            "rooms": rooms,
+            "units": units,
+            "balance": balance,
+        },
+    )
+
+
+def reservation_details(
+    db,
+    config,
+    room_id,
+    check_in,
+    check_out,
+    booking_date,
+    session_type,
+    *,
+    moving=False,
+):
+    try:
+        if config.site_type == "hall":
+            db.query(models.SiteConfig.id).filter_by(
+                id=config.id
+            ).with_for_update().one()
+            start, end = parse_hall_datetimes(booking_date or "", session_type, config)
+            room_id = (
+                db.query(models.RoomType.id)
+                .filter_by(site_config_id=config.id, session_type=session_type)
+                .scalar()
+            )
+        else:
+            start, end = parse_hotel_datetimes(check_in or "", check_out or "", config)
+        validate_dates(config, start, end, public=False, override_length=moving)
+    except ValueError:
+        raise HTTPException(400, "Invalid dates or session")
+    room = room_type_for_config(db, config.id, room_id, for_update=True)
+    if not room:
+        raise HTTPException(400, "Invalid or inactive room")
+    return room, start, end
+
+
+@router.post("/{extension}/admin/new_booking")
+def new_booking_save(
+    extension: str,
+    guests_count: int = Form(..., ge=1, le=10000),
+    guest_name: str = Form(..., max_length=120),
+    guest_email: str = Form(""),
+    guest_phone: str = Form(""),
+    check_in: str = Form(""),
+    check_out: str = Form(""),
+    booking_date: str = Form(""),
+    session_type: str = Form(""),
+    room_id: Optional[int] = Form(None),
+    room_unit_id: Optional[int] = Form(None),
+    status: str = Form(...),
+    deposit: Decimal = Form(0),
+    notes: str = Form(""),
+    context: dict = Depends(verify_hotel_admin),
+    db: Session = Depends(get_db),
+):
+    config = context["config"]
+    if status not in {"pending", "confirmed"} or not guest_name.strip():
+        raise HTTPException(400, "Invalid reservation")
+    room, start, end = reservation_details(
+        db, config, room_id, check_in, check_out, booking_date, session_type
+    )
+    if end <= get_current_time().replace(tzinfo=None):
+        raise HTTPException(400, "Invalid dates or session")
+    if guests_count > room.capacity:
+        raise HTTPException(400, "Party exceeds capacity. عدد الضيوف يتجاوز السعة")
+    unit_id = allocation(db, config, room, start, end, room_unit_id)
+    price = calculate_price(db, config.id, room.id, start, end, 1)
+    validate_payment(context, status, deposit, price)
+    expiry = hold_deadline(config, start)
+    if status == "pending" and expiry <= get_current_time():
+        raise HTTPException(
+            400, "Payment cutoff passed. Record a paid booking. انتهت مهلة الحجز المؤقت"
+        )
+    code = "RES-" + uuid.uuid4().hex[:12].upper()
+    booking = models.Booking(
+        site_config_id=config.id,
+        room_type_id=room.id,
+        room_unit_id=unit_id,
+        booking_code=code,
+        guests_count=guests_count,
+        guest_name=guest_name,
+        guest_email=guest_email,
+        guest_phone=guest_phone,
+        check_in=start,
+        check_out=end,
+        status=status,
+        total_price=price,
+        deposit_amount=deposit,
+        notes=notes,
+        hold_until=expiry if status == "pending" else None,
+    )
+    booking.terms = {
+        **payment_terms(config),
+        "pricing": [price_record(db, room, start, end, [], False)],
+    }
+    db.add(booking)
+    db.flush()
+    record_payment(db, booking, deposit, context)
+    log_activity(
+        db,
+        config.id,
+        context["user"].username,
+        "Create",
+        code,
+        f"{status}, paid {deposit}",
+    )
+    db.commit()
+    tab = "requests" if status == "pending" else "bookings"
+    return RedirectResponse(f"/{extension}/admin#{tab}", 303)
+
+
+@router.post("/{extension}/admin/edit_booking/{booking_id}")
+def edit_booking_save(
+    request: Request,
+    extension: str,
+    booking_id: int,
+    version: int = Form(...),
+    guest_name: str = Form(..., max_length=120),
+    guest_email: str = Form(""),
+    guest_phone: str = Form(""),
+    check_in: str = Form(""),
+    check_out: str = Form(""),
+    room_unit_id: int = Form(0),
+    status: str = Form(...),
+    deposit: Decimal = Form(0),
+    notes: str = Form(""),
+    booking_date: str = Form(""),
+    session_type: str = Form(""),
+    review_token: str = Form(""),
+    debt_reason: str = Form("", max_length=500),
+    refundable: Decimal | None = Form(None),
+    fee_reason: str = Form("", max_length=500),
+    refund_payment: Decimal | None = Form(None),
+    context: dict = Depends(verify_hotel_admin),
+    db: Session = Depends(get_db),
+):
+    preview = save_changes(
+        booking_id,
+        version,
+        guest_name,
+        guest_email,
+        guest_phone,
+        check_in,
+        check_out,
+        room_unit_id,
+        status,
+        deposit,
+        notes,
+        booking_date,
+        session_type,
+        context,
+        db,
+        review_token,
+        debt_reason,
+        refundable,
+        fee_reason,
+        refund_payment,
+    )
+    if preview:
+        return templates.TemplateResponse(
+            request=request,
+            name="review_move.html",
+            status_code=409,
+            context=dict(
+                **context,
+                preview=preview,
+                fields=dict(
+                    version=version,
+                    guest_name=guest_name,
+                    guest_email=guest_email,
+                    guest_phone=guest_phone,
+                    check_in=check_in,
+                    check_out=check_out,
+                    room_unit_id=room_unit_id,
+                    status=status,
+                    deposit=deposit,
+                    notes=notes,
+                    booking_date=booking_date,
+                    session_type=session_type,
+                    debt_reason=debt_reason,
+                ),
+            ),
+        )
+    return RedirectResponse(f"/{extension}/admin", 303)
+
+
+def save_changes(
+    booking_id,
+    version,
+    guest_name,
+    guest_email,
+    guest_phone,
+    check_in,
+    check_out,
+    room_unit_id,
+    status,
+    deposit,
+    notes,
+    booking_date,
+    session_type,
+    context,
+    db,
+    review_token="",
+    debt_reason="",
+    refundable=None,
+    fee_reason="",
+    refund_payment=None,
+):
+    config = context["config"]
+    db.refresh(config, with_for_update=True)
+    booking = (
+        db.query(models.Booking)
+        .filter_by(id=booking_id, site_config_id=config.id)
+        .with_for_update()
+        .first()
+    )
+    if not booking:
+        raise HTTPException(404)
+    if booking.version != version:
+        raise HTTPException(409, "Reservation changed. Reload before editing.")
+    if refund_payment is not None:
+        require_admin(context)
+        if (
+            status != booking.status
+            or not refund_payment.is_finite()
+            or not 0 < refund_payment <= booking.refund_due
+            or refund_payment != money(refund_payment, config.currency)
+        ):
+            raise HTTPException(400, "Check the refund amount. تحقق من مبلغ الاسترداد")
+        booking.refund_paid += refund_payment
+        record_payment(db, booking, -refund_payment, context)
+        log_activity(
+            db,
+            config.id,
+            context["user"].username,
+            "Refund",
+            booking.booking_code,
+            str(refund_payment),
+        )
+        db.commit()
+        return
+    transitions = {
+        "pending": {"confirmed", "cancelled"},
+        "confirmed": {"cancelled", "checked_in"},
+        "checked_in": {"checked_out"},
+    }
+    if (
+        status != booking.status
+        and status not in transitions.get(booking.status, set())
+    ) or (config.site_type == "hall" and status in {"checked_in", "checked_out"}):
+        raise HTTPException(400, "Invalid status change")
+    if booking.status == "pending" and (
+        not booking.hold_until or booking.hold_until <= get_current_time()
+    ):
+        raise HTTPException(409, "The payment deadline has passed")
+    if booking.status == "cancelled":
+        raise HTTPException(409, "This reservation is closed")
+    if not guest_name.strip():
+        raise HTTPException(400, "Invalid reservation")
+    hall = config.site_type == "hall"
+    start, end = booking.check_in, booking.check_out
+    moved = (
+        (booking_date, session_type) != (str(start.date()), booking.room.session_type)
+        if hall
+        else (check_in, check_out) != (str(start.date()), str(end.date()))
+    )
+    swap = room_unit_id and room_unit_id != booking.room_unit_id
+    now = get_current_time().replace(tzinfo=None)
+    if not deposit.is_finite():
+        raise HTTPException(400, "Invalid payment")
+    if booking.status == "checked_out":
+        require_admin(context)
+        if moved or swap or not booking.deposit_amount < deposit <= booking.total_price:
+            raise HTTPException(
+                409, "Only outstanding debt payments can be recorded after checkout"
+            )
+        guest_name, guest_phone, guest_email, notes = (
+            booking.guest_name,
+            booking.guest_phone,
+            booking.guest_email,
+            booking.notes,
+        )
+    elif status == "checked_out":
+        if moved or swap:
+            raise HTTPException(409, "Save the stay change before checkout")
+        if deposit < booking.total_price:
+            if not debt_reason.strip():
+                raise HTTPException(
+                    400,
+                    "Enter a reason for the unpaid balance. أدخل سبب الرصيد غير المدفوع",
+                )
+            booking.terms = {
+                **booking.terms,
+                "debt_reason": debt_reason.strip(),
+                "debt_staff": context["user"].username,
+                "debt_at": get_current_time().isoformat(),
+                "debt_original": str(booking.total_price - deposit),
+            }
+    elif status in OCCUPYING_STATUSES:
+        if moved or swap:
+            if booking.rooms_booked != 1:
+                raise HTTPException(409, "Legacy group reservation requires review")
+            if moved:
+                room, start, end = reservation_details(
+                    db,
+                    config,
+                    booking.room_type_id,
+                    check_in,
+                    check_out,
+                    booking_date,
+                    session_type,
+                    moving=True,
+                )
+                if end <= now or (
+                    booking.status == "pending"
+                    and status == "pending"
+                    and hold_deadline(config, start) <= get_current_time()
+                ):
+                    raise HTTPException(
+                        409,
+                        "Invalid dates or payment cutoff passed. تحقق من الموعد ومهلة الدفع",
+                    )
+            else:
+                room = (
+                    db.query(models.RoomType)
+                    .filter_by(id=booking.room_type_id, site_config_id=config.id)
+                    .with_for_update()
+                    .one()
+                )
+            unit_id = allocation(db, config, room, start, end, room_unit_id, booking.id)
+            if moved:
+                nights = booking_nights(start, end)
+                length = (
+                    not hall
+                    and nights > 0
+                    and not config.options.get("minimum", 1)
+                    <= nights
+                    <= config.max_booking_days
+                )
+                capacity = (booking.guests_count or 1) > room.capacity
+                if (length or capacity) and context["user"].role != "admin":
+                    raise HTTPException(
+                        403,
+                        "Guest count exceeds capacity. Ask an administrator to approve the move. عدد الضيوف يتجاوز السعة، اطلب موافقة المدير"
+                        if capacity
+                        else "Stay length outside current limits. Ask an administrator to approve the move. مدة الإقامة خارج الحدود، اطلب موافقة المدير",
+                    )
+                online = bool(
+                    booking.request_key
+                    or "services" in booking.terms
+                    or "discount" in booking.terms
+                )
+                if online:
+                    rate, discount = online_quote(db, config.id, room.id, start, end, 1)
+                else:
+                    rate, discount = (
+                        calculate_price(db, config.id, room.id, start, end, 1),
+                        Decimal(0),
+                    )
+                if rate <= 0:
+                    raise HTTPException(400, "Rate unavailable. السعر غير متاح")
+                total = rate + sum(
+                    Decimal(item["price"]) for item in booking.terms.get("services", [])
+                )
+
+                def amounts(price, saving, paid):
+                    return [
+                        str(money(value, config.currency))
+                        for value in (price, saving, price - paid)
+                    ]
+
+                preview = dict(
+                    kind="move",
+                    booking=booking.id,
+                    version=version,
+                    room=room.id,
+                    unit=unit_id,
+                    start=start.isoformat(),
+                    end=end.isoformat(),
+                    currency=config.currency,
+                    status=status,
+                    length=bool(length),
+                    capacity=capacity,
+                    guests=booking.guests_count,
+                    limit=room.capacity,
+                    minimum=config.options.get("minimum", 1),
+                    maximum=config.max_booking_days,
+                    old=amounts(
+                        booking.total_price,
+                        booking.terms.get("discount", "0"),
+                        booking.deposit_amount,
+                    ),
+                    new=amounts(total, discount, min(deposit, total)),
+                    excess=str(
+                        money(max(0, booking.deposit_amount - total), config.currency)
+                    ),
+                    proposed_paid=str(deposit),
+                )
+                if booking_quotes.read(review_token) != preview:
+                    return {**preview, "token": booking_quotes.sign(preview)}
+                if online:
+                    booking.terms = {**booking.terms, "discount": str(discount)}
+                if length or capacity:
+                    log_activity(
+                        db,
+                        config.id,
+                        context["user"].username,
+                        "Override",
+                        booking.booking_code,
+                        f"Stay length {length}, capacity {capacity}",
+                    )
+                booking.terms = {
+                    **booking.terms,
+                    "pricing": [
+                        *booking.terms.get("pricing", []),
+                        price_record(
+                            db,
+                            room,
+                            start,
+                            end,
+                            booking.terms.get("services", []),
+                            online,
+                        ),
+                    ],
+                }
+                booking.total_price = total
+                if status == "pending":
+                    booking.hold_until = min(
+                        booking.hold_until, hold_deadline(config, start)
+                    )
+            booking.check_in, booking.check_out = start, end
+            booking.room_unit_id = unit_id
+            booking.room_type_id = room.id
+        if status == "checked_in" and start.date() > now.date():
+            raise HTTPException(
+                409,
+                "Check-in is only available from the arrival date. لا يمكن تسجيل الدخول قبل تاريخ الوصول",
+            )
+        if status != booking.status and end <= now:
+            raise HTTPException(409, "Invalid dates or session")
+    original_paid = booking.deposit_amount
+    allocation_limit = Decimal(0) if status == "cancelled" else booking.total_price
+    excess = max(Decimal(0), original_paid - allocation_limit)
+    if excess:
+        require_admin(context)
+        if (
+            deposit != original_paid
+            or refundable is None
+            or not refundable.is_finite()
+            or not 0 <= refundable <= excess
+            or refundable != money(refundable, config.currency)
+        ):
+            raise HTTPException(
+                400,
+                "Keep the payment unchanged and specify the refund amount. حدد مبلغ الاسترداد دون تغيير المدفوع",
+            )
+        fee = excess - refundable
+        if fee and not fee_reason.strip():
+            raise HTTPException(
+                400,
+                "Explain the retained amount to the guest. وضّح للضيف سبب المبلغ المحتفظ به",
+            )
+        booking.refund_approved += refundable
+        booking.retained_fee += fee
+        booking.terms = {
+            **booking.terms,
+            "settlements": [
+                *booking.terms.get("settlements", []),
+                dict(
+                    fee=str(fee),
+                    refund=str(refundable),
+                    reason=fee_reason.strip(),
+                    at=get_current_time().isoformat(),
+                    actor=context["user"].username,
+                ),
+            ],
+        }
+        deposit = allocation_limit
+        log_activity(
+            db,
+            config.id,
+            context["user"].username,
+            "Settlement",
+            booking.booking_code,
+            f"Refund {refundable}, fee {fee}",
+        )
+    if status == "cancelled":
+        if deposit:
+            raise HTTPException(400, "Check the recorded payment")
+        booking.terms = {
+            **booking.terms,
+            "closure": "declined" if booking.status == "pending" else "cancelled",
+        }
+    validate_payment(context, status, deposit, booking.total_price, booking)
+    if booking.status == "pending" and booking.hold_until <= get_current_time():
+        raise HTTPException(409, "The payment deadline has passed")
+    log_activity(
+        db,
+        config.id,
+        context["user"].username,
+        "Update",
+        booking.booking_code,
+        f"{booking.status} to {status}, paid {booking.deposit_amount} to {deposit}, total {booking.total_price}",
+    )
+    was_checked_in = booking.status == "checked_in"
+    booking.status = status
+    # A staff contact edit cannot transfer guest consent to a different person.
+    if (guest_email and guest_email != booking.guest_email) or (
+        guest_phone and guest_phone != booking.guest_phone
+    ):
+        booking.terms = {**(booking.terms or {}), "updates": ""}
+    booking.guest_name, booking.guest_email, booking.guest_phone = (
+        guest_name,
+        guest_email or booking.guest_email,
+        guest_phone or booking.guest_phone,
+    )
+    if status == "checked_out" and was_checked_in and booking.assigned_unit:
+        booking.assigned_unit.condition = "cleaning"
+    if not excess:
+        record_payment(db, booking, deposit - original_paid, context)
+    booking.notes, booking.deposit_amount = notes, deposit
+    db.commit()

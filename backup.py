@@ -47,7 +47,64 @@ def contents(root):
     }
 
 
+def status_path(url):
+    db = make_url(url)
+    key = hashlib.sha256(str((db.host, db.port, db.database)).encode()).hexdigest()[:20]
+    return (
+        Path(
+            os.environ.get(
+                "BACKUP_STATUS_DIR", Path(__file__).parent / ".backup-status"
+            )
+        )
+        / key
+    )
+
+
+def last_backup(url):
+    try:
+        return datetime.fromisoformat(status_path(url).read_text()).astimezone(
+            timezone.utc
+        )
+    except (ValueError, OSError):
+        return None
+
+
+def backup_health(url, now=None):
+    """Report the last completed run independently of failure and schedule status."""
+    from datetime import timedelta
+
+    last = last_backup(url)
+    try:
+        failure = datetime.fromisoformat(
+            status_path(url).with_suffix(".failed").read_text()
+        )
+        if not last or failure > last:
+            return "failed"
+    except (OSError, ValueError):
+        pass
+    if not last:
+        return "unknown"
+    now = now or datetime.now().astimezone()
+    scheduled = now.replace(hour=3, minute=15, second=0, microsecond=0)
+    if scheduled > now:
+        scheduled -= timedelta(days=1)
+    return "overdue" if last < scheduled else "ok"
+
+
 def snapshot(url, uploads, destination):
+    try:
+        return _snapshot(url, uploads, destination)
+    except Exception:
+        try:
+            marker = status_path(url).with_suffix(".failed")
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(datetime.now(timezone.utc).isoformat())
+        except OSError:
+            pass
+        raise
+
+
+def _snapshot(url, uploads, destination):
     root = Path(destination).resolve()
     if root.is_relative_to(Path("static").resolve()) or root.is_relative_to(
         uploads.resolve()
@@ -72,6 +129,11 @@ def snapshot(url, uploads, destination):
     (target / "manifest.json").write_text(
         json.dumps(contents(target), sort_keys=True), encoding="utf-8"
     )
+    marker = status_path(url)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    temp = marker.with_suffix(f".{os.getpid()}.tmp")
+    temp.write_text(datetime.now(timezone.utc).isoformat())
+    temp.replace(marker)
     return target
 
 

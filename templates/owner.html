@@ -29,8 +29,9 @@
                         </select>
                     </div>
                     <div class="col-md-3 mb-3">
-                        <label class="form-label">{{ tr("Extension (URL Slug)", "اسم الرابط") }}</label>
-                        <input type="text" name="extension" class="form-control" placeholder="e.g. hotel1" required>
+                        <label for="extension" class="form-label">{{ tr("Platform link", "رابط المنصة") }}</label>
+                        <input id="extension" type="text" name="extension" class="form-control" dir="ltr" placeholder="besthall" required maxlength="50" pattern="[a-zA-Z0-9_\-]{2,50}" oninput="document.getElementById('slug-preview').textContent=this.value.toLowerCase() || 'besthall'">
+                        <div class="form-text text-break" dir="ltr">{{ platform }}/<span id="slug-preview">besthall</span></div>
                     </div>
                     <div class="col-md-3 mb-3">
                         <label class="form-label">{{ tr("Site Name", "اسم المنشأة") }}</label>
@@ -46,6 +47,12 @@
                     </div>
                 </div>
                 <label>{{ tr("Currency", "العملة") }}</label><select name="currency" class="form-select mb-3"><option>LYD</option><option>USD</option></select>
+                <fieldset class="border rounded p-3 mb-3">
+                    <legend class="float-none w-auto px-2 fs-6 fw-bold">{{ tr("Website address", "عنوان الموقع") }}</legend>
+                    <label for="new-domain">{{ tr("Custom domain (optional)", "نطاق مخصص (اختياري)") }}</label>
+                    <input id="new-domain" class="form-control mt-1" name="domain" dir="ltr" maxlength="235" placeholder="besthall.com">
+                    <div class="form-text">{{ tr("Leave blank to use the platform link. To use your own domain, enter it here and verify DNS after creating the site. Publish from the property’s settings.", "اترك الحقل فارغاً لاستخدام رابط المنصة. لاستخدام نطاقك الخاص، أدخله هنا وتحقق من سجلات DNS بعد إنشاء الموقع. انشر الموقع من إعدادات المنشأة.") }}</div>
+                </fieldset>
                 <button class="btn btn-primary">{{ tr("Create Site", "إنشاء الموقع") }}</button>
             </form>
         </div>
@@ -62,7 +69,7 @@
                         <tr>
                             <th>{{ tr("ID", "الرقم") }}</th>
                             <th>{{ tr("Type", "النوع") }}</th> <th>{{ tr("Name", "الاسم") }}</th>
-                            <th>{{ tr("Public Link", "الرابط العام") }}</th>
+                            <th>{{ tr("Website address", "عنوان الموقع") }}</th>
                             <th>{{ tr("Admin Link", "رابط الإدارة") }}</th>
                             <th style="min-width: 300px;">{{ tr("Actions", "الإجراءات") }}</th>
                         </tr>
