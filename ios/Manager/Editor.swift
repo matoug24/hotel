@@ -8,6 +8,8 @@ struct Editor: View {
     @State private var busy = false
     @State private var confirm = false
     @State private var review: MoveReview?
+    @State private var receiptMethod = ""
+    @State private var returnMethod = ""
     @State private var correctionID = ""
     @State private var correctionAmount = ""
     @State private var correctionReason = ""
@@ -54,6 +56,40 @@ struct Editor: View {
         return desk.t("Save changes", "حفظ التعديلات")
     }
 
+    @ViewBuilder
+    private func methodPicker(_ selection: Binding<String>, refund: Bool) -> some View {
+        if let methods = original.payment_methods, !methods.isEmpty {
+            Picker(refund ? desk.t("Refund method", "طريقة الاسترداد") :
+                    desk.t("Payment method", "طريقة الدفع"), selection: selection) {
+                Text(desk.t("Select method", "اختر الطريقة")).tag("")
+                ForEach(methods.keys.sorted(), id: \.self) { key in
+                    Text(methods[key] ?? key).tag(key)
+                }
+            }
+        }
+    }
+
+    private func entryView(_ line: PaymentLine) -> some View {
+        let label = line.kind == "received" ? desk.t("Payment", "دفعة") :
+            (line.kind == "corrections" ? desk.t("Correction", "تصحيح") :
+                desk.t("Refund or legacy adjustment", "استرداد أو تسوية سابقة"))
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(label + " #\(line.id) · " + line.amount + " " + line.currency).bold()
+            Text(line.stamp + " · " + line.actor).font(.footnote)
+            Text(original.payment_methods?[line.method] ?? desk.t("Unknown method", "طريقة غير معروفة"))
+            if let source = line.original {
+                Text(desk.t("Original payment", "الدفعة الأصلية") + " #\(source) · " + (line.reason ?? ""))
+            }
+            if let proof = line.proof {
+                Text(desk.t("Proof", "إثبات") + " #\(proof)")
+            }
+            ForEach(line.parts) { part in
+                Text(part.code + " · #\(part.id) · " + part.amount + " " + part.currency)
+                    .font(.footnote)
+            }
+        }
+    }
+
     private func settlement(_ limit: String) -> some View {
         Section(desk.t("Refund decision", "قرار الاسترداد") + " · " + limit + " " + item.currency) {
             TextField(desk.t("Amount to refund", "المبلغ المسترد"), text: $refundable).keyboardType(.decimalPad)
@@ -75,6 +111,8 @@ struct Editor: View {
             changed.refundable = refundable.isEmpty ? nil : normalized(refundable)
             changed.fee_reason = feeReason
         }
+        let channel = repayment ? returnMethod : receiptMethod
+        changed.payment_method = correcting || channel.isEmpty ? nil : channel
         changed.review_token = token
         changed.debt_reason = reason
         guard !changed.paid.isEmpty else {
@@ -151,11 +189,18 @@ struct Editor: View {
                         TextField("0", text: $item.paid).disabled(cancelling).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                         Text(item.currency)
                     }
+                    if !cancelling {
+                        methodPicker($receiptMethod, refund: false)
+                    }
                     if item.status == "checked_out" {
                         TextField(desk.t("Reason if balance remains", "سبب المغادرة برصيد مستحق"), text: $reason)
                     }
                 }.disabled(closed)
-                if let history = original.corrections, !history.isEmpty {
+                if let lines = original.payment_history, !lines.isEmpty {
+                    Section(desk.t("Payment timeline · Tripoli", "سجل المدفوعات · طرابلس")) {
+                        ForEach(lines) { line in entryView(line) }
+                    }
+                } else if let history = original.corrections, !history.isEmpty {
                     Section(desk.t("Payment corrections", "تصحيحات الدفع")) {
                         ForEach(history.indices, id: \.self) { i in Text(history[i]) }
                     }
@@ -184,6 +229,7 @@ struct Editor: View {
                         LabeledContent(desk.t("Refund due", "المتبقي للاسترداد"), value: due)
                         if (Double(due) ?? 0) > 0 {
                             TextField(desk.t("Amount just returned", "المبلغ المعاد الآن"), text: $returned).keyboardType(.decimalPad)
+                            methodPicker($returnMethod, refund: true)
                             Button(desk.t("Record refund", "تسجيل الاسترداد")) { confirmReturn = true }
                                 .disabled(busy || returned.isEmpty)
                                 .confirmationDialog(desk.t("Confirm money returned", "تأكيد إعادة المبلغ"), isPresented: $confirmReturn) {

@@ -1,0 +1,35 @@
+{% from "method_label.html" import method_label with context %}
+{% macro figures(row) %}
+<td>{{ row.received }}</td><td>{{ row.refunds }}</td><td>{{ row.corrections }}</td><td><strong>{{ row.net }}</strong></td>
+{% endmacro %}
+{% macro headings() %}
+<th>{{ tr("Received","المقبوض") }}</th><th>{{ tr("Refunds and legacy adjustments","الاسترداد والتسويات السابقة") }}</th>
+<th>{{ tr("Payment corrections","تصحيحات الدفع") }}</th><th>{{ tr("Net","الصافي") }}</th>
+{% endmacro %}
+<h3><bdi>{{ r.start }} – {{ r.end }}</bdi> · {{ tr("Tripoli time","توقيت طرابلس") }}</h3>
+<article>
+<h4>{{ tr("Net receipts by transaction date","صافي المقبوض حسب تاريخ العملية") }}</h4>
+<div class="table-responsive"><table class="table align-middle">
+<thead><tr><th>{{ tr("Currency","العملة") }}</th>{{ headings() }}</tr></thead>
+<tbody>{% for unit,row in r.currencies.items() %}<tr><th>{{ unit }}</th>{{ figures(row) }}</tr>{% endfor %}</tbody>
+</table></div>
+{% if r.daily %}
+<h5>{{ tr("Daily breakdown by staff and method","التفصيل اليومي حسب الموظف وطريقة الدفع") }}</h5>
+<div class="table-responsive"><table class="table table-sm align-middle">
+<thead><tr><th>{{ tr("Date","التاريخ") }}</th><th>{{ tr("Currency","العملة") }}</th><th>{{ tr("Staff","الموظف") }}</th><th>{{ tr("Method","الطريقة") }}</th>{{ headings() }}</tr></thead>
+<tbody>{% for key,row in r.daily %}<tr><td class="text-nowrap">{{ key[0] }}</td><td>{{ key[1] }}</td><td>{{ key[2] }}</td><td>{{ method_label(key[3]) }}</td>{{ figures(row) }}</tr>{% endfor %}</tbody>
+</table></div>{% endif %}
+</article>
+{% if r.issues %}
+<article class="border border-warning"><h4>{{ tr("Balances to review","أرصدة للمراجعة") }} · {{ r.issues|length }}</h4>
+<p>{{ tr("All payments for bookings with arrivals or transactions in this period are included.","تشمل المقارنة جميع دفعات الحجوزات التي لها وصول أو حركة مالية في هذه الفترة.") }}</p>
+{% for b,unit,net,difference in r.issues %}
+<div class="border-top py-2"><a href="{{ root }}/edit_booking/{{ b.id }}">{{ b.booking_code }}</a> ·
+{{ tr("Booking net","صافي الحجز") }} {{ b.net_received }} {{ config.currency }} ·
+{{ tr("Recorded net","صافي الحركات") }} {{ net }} {{ unit }} ·
+<strong>{% if difference is none %}{{ tr("Currency mismatch","اختلاف العملة") }}{% else %}{{ tr("Difference","الفرق") }} {{ difference }} {{ unit }}{% endif %}</strong></div>
+{% endfor %}</article>
+{% endif %}
+<h4>{{ tr("Bookings by arrival","الحجوزات حسب الوصول") }} · {{ config.currency }}</h4>
+<div class="fields">{% for title,value in [(tr("Booked value","قيمة الحجوزات"),r.gross),(tr("Unpaid by arrival","المتبقي حسب الوصول"),r.balance),(tr("Cancelled by arrival","الملغاة حسب الوصول"),r.cancelled)] %}
+<article>{{ title }}<h3>{{ value }}</h3></article>{% endfor %}</div>

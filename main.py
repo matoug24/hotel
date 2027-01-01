@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import domains
+from finance import METHODS
 import guest_tools
 import models
 import notifications
@@ -90,6 +91,7 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
+templates.env.globals["payment_methods"] = METHODS
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 

@@ -244,12 +244,13 @@ class Launch(unittest.TestCase):
         self.assertTrue(screen["hall"])
         b = screen["bookings"][0]
         path = API + f"/bookings/{b['id']}"
-        b.update(slot="Evening", status="confirmed", paid="100.000")
+        b.update(slot="Evening", status="confirmed", paid="100.000", payment_method="card")
         review = c.post(path, json=b).json()["review"]
         self.assertEqual(c.get(path).json()["slot"], "Morning")
         b["review_token"] = review["token"]
         self.assertEqual(c.post(path, json=b).status_code, 200)
         self.assertEqual(c.get(path).json()["slot"], "Evening")
+        self.assertEqual(c.get(path).json()["payment_history"][0]["method"], "card")
         self.assertNotEqual(c.get(API + "/dashboard").json()["balance"], "0.000 LYD")
 
     def test_mobile(self):

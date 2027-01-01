@@ -182,7 +182,7 @@ class FollowUp(unittest.TestCase):
         data = dict(
             result="accepted",
             booking_ids=[b.id for b in self.rows],
-            transfer=130,
+            transfer=130, payment_method="bank",
             portions=[20, 110],
         )
         self.assertEqual(post(self.admin, path, **data).status_code, 400)
@@ -194,6 +194,12 @@ class FollowUp(unittest.TestCase):
         self.assertEqual(post(self.admin, path, **data).status_code, 409)
         self.db.expire_all()
         self.assertEqual([b.deposit_amount for b in self.rows], [50, 80])
+        from finance import timeline
+
+        line, = timeline(self.db, self.b)
+        self.assertEqual((line["proof"], line["method"]), (a.id, "bank"))
+        self.assertEqual([part["amount"] for part in line["parts"]], ["50.000", "80.000"])
+        self.assertIn(self.rows[1].booking_code, self.admin.get(self.edit).text)
         self.assertTrue(
             all(b.status == "confirmed" and b.actions[0].payment_id for b in self.rows)
         )
@@ -289,13 +295,17 @@ class FollowUp(unittest.TestCase):
         self.assertEqual(
             (b.deposit_amount, b.refund_due, b.retained_fee), (100, 60, 20)
         )
-        self.assertEqual(self.change(refund_payment=30).status_code, 303)
+        self.assertEqual(self.change(refund_payment=30, payment_method="wallet").status_code, 303)
         self.assertEqual(
             self.change(status="cancelled", refundable=100).status_code, 303
         )
         self.assertEqual(self.change(refund_payment=131).status_code, 400)
-        self.assertEqual(self.change(refund_payment=120).status_code, 303)
+        self.assertEqual(self.change(refund_payment=120, payment_method="cash").status_code, 303)
         self.assertEqual((b.net_received, b.refund_due, b.refund_paid), (30, 10, 150))
+        from finance import timeline
+
+        refunds = [line["method"] for line in timeline(self.db, b) if line["kind"] == "refunds"]
+        self.assertEqual(refunds, ["cash", "wallet"])
         self.assertEqual(
             sum(p.amount for p in self.db.query(m.Payment).filter_by(booking_id=b.id)),
             b.net_received,
@@ -462,3 +472,9 @@ class FollowUp(unittest.TestCase):
         self.assertIn("refund_payment", admin.get(edit).text)
         self.assertIn("Refund due", self.c.get(url).text)
         self.assertIn("Accepted", self.c.get(url).text)
+        self.assertEqual(post(admin, edit, version=b.version, status=b.status,
+                              guest_name=b.guest_name, refund_payment=20,
+                              payment_method="bank").status_code, 303)
+        self.db.refresh(b)
+        self.assertEqual((b.refund_due, b.refund_paid), (30, 20))
+        self.assertIn("Bank transfer", admin.get(edit + "?lang=en").text)

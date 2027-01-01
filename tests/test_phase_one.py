@@ -201,7 +201,8 @@ class Safeguards(unittest.TestCase):
 
     def test_payment_correction(self):
         b = self.reserve(157)
-        self.assertEqual(self.change(b, status="confirmed", deposit=90).status_code, 303)
+        self.assertEqual(self.change(b, status="confirmed", deposit=90, payment_method="bad").status_code, 400)
+        self.assertEqual(self.change(b, status="confirmed", deposit=90, payment_method="cash").status_code, 303)
         payment = self.db.query(m.Payment).filter_by(booking_id=b.id).one()
         self.assertEqual(self.change(b, deposit=60).status_code, 409)
         args = dict(correction_id=payment.id, correction_amount="30")
@@ -212,6 +213,7 @@ class Safeguards(unittest.TestCase):
         self.assertEqual(self.change(b, **args).status_code, 303)
         self.assertEqual(self.change(b, **args).status_code, 409)
         correction = self.db.query(m.Payment).filter_by(corrects_id=payment.id).one()
+        self.assertEqual((payment.method, correction.method), ("cash", "cash"))
         self.assertEqual((correction.amount, b.deposit_amount, b.refund_paid), (-30, 60, 0))
         self.assertIn(args["correction_reason"], self.c.get(self.receipt).text)
         self.assertIn(args["correction_reason"], self.admin.get(f"/azure/admin/edit_booking/{b.id}").text)

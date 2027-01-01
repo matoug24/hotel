@@ -1,0 +1,25 @@
+{% from "method_label.html" import method_label with context %}
+{% if payment_history %}
+<details class="card p-3 mb-3" id="payments">
+<summary class="fw-semibold">{{ tr("Payment timeline","سجل المدفوعات") }} · {{ payment_history|length }} · {{ tr("Tripoli time","توقيت طرابلس") }}</summary>
+<ol class="list-unstyled mb-0">
+{% for e in payment_history %}
+<li class="border-top mt-2 pt-2" id="entry-{{ e.id }}">
+<div class="d-flex flex-wrap justify-content-between gap-2">
+<strong>#{{ e.id }} · {{ tr("Correction","تصحيح") if e.original else tr("Refund or legacy adjustment","استرداد أو تسوية سابقة") if e.kind=="refunds" else tr("Payment","دفعة") }}</strong>
+<strong dir="ltr">{{ e.amount }} {{ e.currency }}</strong></div>
+<div><bdi>{{ e.stamp }}</bdi> · {{ e.actor }} · {{ method_label(e.method) }}</div>
+{% if e.original %}<div><a href="#entry-{{ e.original }}">{{ tr("Original payment","الدفعة الأصلية") }} #{{ e.original }}</a> · {{ e.reason }}</div>{% endif %}
+{% if e.proof %}
+{% if user.role=='admin' %}<a href="/{{ config.extension }}/admin/proof/{{ e.proof }}" target="_blank" rel="noopener">{{ tr("View proof","عرض الإثبات") }} #{{ e.proof }}</a>
+{% else %}{{ tr("Proof","إثبات") }} #{{ e.proof }}{% endif %}
+{% endif %}
+{% if e.parts %}
+<div class="mt-1">{{ tr("Group allocation","توزيع دفعة المجموعة") }} · {{ booking.group_code }}</div>
+<ul>{% for part in e.parts %}<li><a href="/{{ config.extension }}/admin/edit_booking/{{ part.booking }}#payments">{{ part.code }}</a> · #{{ part.id }} · {{ part.amount }} {{ part.currency }}</li>{% endfor %}</ul>
+{% endif %}
+</li>
+{% endfor %}
+</ol>
+</details>
+{% endif %}

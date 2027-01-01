@@ -38,6 +38,7 @@ class Registration(BaseModel):
 
 
 class Change(BaseModel):
+    payment_method: str | None = Field(None, max_length=24)
     version: int
     name: str = Field(min_length=1, max_length=120)
     phone: str = Field(max_length=32)
@@ -324,6 +325,10 @@ def detail(booking_id: int, auth=Depends(authenticated), db: Session = Depends(g
     if not row:
         raise HTTPException(404)
     result = describe(row, user, session.locale)
+    from finance import METHODS, timeline
+
+    result["payment_history"] = timeline(db, row)
+    result["payment_methods"] = {key: labels[session.locale == "ar"] for key, labels in METHODS.items()}
     result["correction_choices"] = correction_choices(db, row) if user.role == "admin" else {}
     result["corrections"] = [f"-{c['amount']} · {c['reason']}" for c in row.terms.get("corrections", [])]
     result["requests"] = "\n".join(
@@ -363,6 +368,7 @@ def change(
         session_type=data.slot,
         status=data.status,
         deposit=data.paid,
+        payment_method=data.payment_method,
         room_unit_id=None,
         context={"config": user.config, "user": user},
         db=db,

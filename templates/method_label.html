@@ -1,0 +1,3 @@
+{% macro method_label(code) -%}
+{{ tr(*payment_methods[code]) if code in payment_methods else tr("Unknown","غير معروفة") }}
+{%- endmacro %}

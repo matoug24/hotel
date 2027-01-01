@@ -380,6 +380,7 @@ class GuestAction(Base):
 
 
 class Payment(Base):
+    method = Column(String(24))
     corrects_id = Column(Integer, ForeignKey("payment_entries.id"), index=True)
     correction_reason = Column(Text)
     __tablename__ = "payment_entries"

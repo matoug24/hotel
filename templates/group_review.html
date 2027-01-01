@@ -13,6 +13,7 @@
 {% endfor %}
 {% if a.result=='open' %}
 <label>{{ tr('Verified transfer total','إجمالي التحويل المتحقق منه') }} <input class="form-control" name="transfer" type="number" min="0" step="0.001"></label>
+    {% include "payment_method.html" %}
 <label class="d-block">{{ tr('Message to guest (required to decline)','رسالة للضيف (مطلوبة عند الرفض)') }}<input class="form-control" name="explanation" maxlength="500"></label>
 <button class="btn btn-success" name="result" value="accepted">{{ tr('Record payments and approve all','تسجيل الدفعات وقبول الكل') }}</button>
 <button formnovalidate class="btn btn-outline-danger" name="result" value="declined">{{ tr('Decline all','رفض الكل') }}</button>

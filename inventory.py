@@ -155,12 +155,15 @@ def minimum_payment(terms, total, currency):
     )
 
 
-def record_payment(db, booking, delta, context):
+def record_payment(db, booking, delta, context, payment_method=None):
+    from finance import method
+
     if delta:
         payment = models.Payment(
             site_id=booking.site_config_id,
             booking_id=booking.id,
             amount=delta,
+            method=method(payment_method),
             actor=context["user"].username,
             currency=context["config"].currency,
             reference=booking.booking_code,

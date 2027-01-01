@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 import booking_quotes
+import finance
 import models
 from core import (
     get_current_time,
@@ -108,6 +109,7 @@ def edit_booking_page(
     if not booking:
         raise HTTPException(404)
 
+    timeline = finance.timeline(db, booking)
     choices = correction_choices(db, booking) if context["user"].role == "admin" else {}
     if config.site_type == "hall":
         rooms = (
@@ -125,7 +127,7 @@ def edit_booking_page(
                 "config": config,
                 "user": context["user"],
                 "booking": booking,
-                "correction_choices": choices,
+                "payment_history": timeline, "correction_choices": choices,
                 "rooms": rooms,
                 "balance": booking.total_price - booking.deposit_amount,
                 "session_type": session_type,
@@ -151,7 +153,7 @@ def edit_booking_page(
             "config": config,
             "user": context["user"],
             "booking": booking,
-            "correction_choices": choices,
+            "payment_history": timeline, "correction_choices": choices,
             "rooms": rooms,
             "units": units,
             "balance": balance,
@@ -208,6 +210,7 @@ def new_booking_save(
     room_unit_id: Optional[int] = Form(None),
     status: str = Form(...),
     deposit: Decimal = Form(0),
+    payment_method: str | None = Form(None, max_length=24),
     notes: str = Form(""),
     context: dict = Depends(verify_hotel_admin),
     db: Session = Depends(get_db),
@@ -221,6 +224,7 @@ def new_booking_save(
     fingerprint = hashlib.sha256(json.dumps([
         guest_name, guest_email, guest_phone, guests_count, check_in, check_out,
         booking_date, session_type, room_id, room_unit_id, status, str(deposit.normalize()), notes,
+        *([payment_method] if deposit and payment_method else []),
     ]).encode()).hexdigest()
     existing = db.query(models.Booking).filter_by(
         site_config_id=config.id, request_key=key
@@ -270,7 +274,7 @@ def new_booking_save(
     }
     db.add(booking)
     db.flush()
-    record_payment(db, booking, deposit, context)
+    record_payment(db, booking, deposit, context, payment_method)
     log_activity(
         db,
         config.id,
@@ -298,6 +302,7 @@ def edit_booking_save(
     room_unit_id: int = Form(0),
     status: str = Form(...),
     deposit: Decimal = Form(0),
+    payment_method: str | None = Form(None, max_length=24),
     notes: str = Form(""),
     booking_date: str = Form(""),
     session_type: str = Form(""),
@@ -333,7 +338,7 @@ def edit_booking_save(
         refundable,
         fee_reason,
         refund_payment,
-        correction_id, correction_amount, correction_reason,
+        correction_id, correction_amount, correction_reason, payment_method,
     )
     if preview:
         return templates.TemplateResponse(
@@ -353,6 +358,7 @@ def edit_booking_save(
                     room_unit_id=room_unit_id,
                     status=status,
                     deposit=deposit,
+                    payment_method=payment_method or "",
                     notes=notes,
                     booking_date=booking_date,
                     session_type=session_type,
@@ -385,6 +391,7 @@ def save_changes(
     fee_reason="",
     refund_payment=None,
     correction_id=None, correction_amount=None, correction_reason="",
+    payment_method=None,
 ):
     config = context["config"]
     db.refresh(config, with_for_update=True)
@@ -413,6 +420,7 @@ def save_changes(
         revised = booking.deposit_amount - amount
         validate_payment(context, status, revised, booking.total_price, booking)
         entry = record_payment(db, booking, -amount, context)
+        entry.method = db.get(models.Payment, correction_id).method
         entry.corrects_id, entry.correction_reason = correction_id, reason
         booking.deposit_amount = revised
         booking.terms = {
@@ -436,7 +444,7 @@ def save_changes(
         ):
             raise HTTPException(400, "Check the refund amount. تحقق من مبلغ الاسترداد")
         booking.refund_paid += refund_payment
-        record_payment(db, booking, -refund_payment, context)
+        record_payment(db, booking, -refund_payment, context, payment_method)
         log_activity(
             db,
             config.id,
@@ -737,6 +745,6 @@ def save_changes(
     if status == "checked_out" and was_checked_in and booking.assigned_unit:
         booking.assigned_unit.condition = "cleaning"
     if not excess:
-        record_payment(db, booking, deposit - original_paid, context)
+        record_payment(db, booking, deposit - original_paid, context, payment_method)
     booking.notes, booking.deposit_amount = notes, deposit
     db.commit()

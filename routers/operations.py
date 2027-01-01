@@ -13,6 +13,7 @@ from openpyxl import Workbook
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+import finance
 import models as m
 import notifications
 import presentation
@@ -83,21 +84,14 @@ def report(db, site, start, end):
     rooms = {}
     for b in sold:
         rooms[b.room.name] = rooms.get(b.room.name, 0) + b.total_price
-    days = {}
-    for e in entries:
-        key = e.created.astimezone(LIBYA_TZ).date()
-        days[key] = days.get(key, 0) + e.amount
     return dict(
         entries=entries,
         bookings=bookings,
         gross=sum(b.total_price for b in sold),
         balance=sum(b.total_price - b.deposit_amount for b in sold),
-        received=sum(e.amount for e in entries if e.amount > 0),
-        refunds=-sum(e.amount for e in entries if e.amount < 0 and not e.corrects_id),
-        corrections=-sum(e.amount for e in entries if e.corrects_id),
-        net=sum(e.amount for e in entries),
+        **finance.breakdown(entries, site.currency),
+        issues=finance.discrepancies(db, site, bookings, entries),
         cancelled=sum(b.status == "cancelled" for b in bookings),
-        days=days,
         rooms=sorted(rooms.items(), key=lambda row: -row[1]),
         start=start,
         end=end,
@@ -372,7 +366,7 @@ def export(
             ]
         )
     pay = wb.create_sheet("Payments")
-    pay.append(["Time in Tripoli", "Booking", "Change", "Currency", "Recorded by", "Payment ID", "Corrects payment", "Guest-visible reason"])
+    pay.append(["Time in Tripoli", "Booking", "Change", "Currency", "Recorded by", "Payment ID", "Corrects payment", "Guest-visible reason", "Method", "Type"])
     for e in r["entries"]:
         pay.append(
             [
@@ -381,8 +375,37 @@ def export(
                 e.amount,
                 e.currency,
                 safe(e.actor), e.id, e.corrects_id, safe(e.correction_reason or ""),
+                safe(e.method or "unknown"), finance.movement(e),
             ]
         )
+    summary = wb.create_sheet("Summary")
+    summary.append(["From", r["start"], "Through", r["end"], "Tripoli"])
+    summary.append(["Arrivals", "Booked value", "Unpaid", "Cancelled"])
+    summary.append([site.currency, r["gross"], r["balance"], r["cancelled"]])
+    columns = ["Received", "Refunds and legacy adjustments", "Corrections", "Net"]
+    summary.append(["By transaction date", *columns])
+    daily = wb.create_sheet("Daily")
+    daily.append(["Tripoli date", "Currency", "Recorded by", "Method", *columns])
+
+    def values(row):
+        return [row[key] for key in ("received", "refunds", "corrections", "net")]
+
+    for unit, row in r["currencies"].items():
+        summary.append([safe(unit), *values(row)])
+    for (day, unit, actor, method), row in r["daily"]:
+        daily.append([day, safe(unit), safe(actor), safe(method), *values(row)])
+    issues = wb.create_sheet("Review")
+    issues.append(["Booking", "Booking currency", "Booking net", "Ledger currency",
+                   "Lifetime ledger net", "Difference", "Reason"])
+    for b, unit, net, difference in r["issues"]:
+        issues.append([safe(b.booking_code), site.currency, b.net_received, safe(unit), net,
+                       difference, "Currency mismatch" if difference is None else "Amount mismatch"])
+    for sheet in wb:
+        sheet.freeze_panes = "B2"
+        for cells in sheet.columns:
+            sheet.column_dimensions[cells[0].column_letter].width = min(
+                42, max(14, max(len(str(cell.value)) for cell in cells) + 3)
+            )
     stream = io.BytesIO()
     wb.save(stream)
     log_activity(
@@ -876,6 +899,7 @@ def group_review(
     booking_ids: list[int] = Form([]),
     portions: list[str] = Form([]),
     transfer: str = Form(""),
+    payment_method: str | None = Form(None, max_length=24),
     explanation: str = Form("", max_length=500),
     auth=Depends(admin),
     db: Session = Depends(get_db),
@@ -919,7 +943,7 @@ def group_review(
             )
             b.deposit_amount += part
             b.status = "confirmed"
-            payment = record_payment(db, b, part, auth)
+            payment = record_payment(db, b, part, auth, payment_method)
             db.flush()
             action.payment_id = payment.id
     else:

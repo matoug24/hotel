@@ -3,7 +3,22 @@ import Security
 import SwiftUI
 import UserNotifications
 
+struct PaymentLine: Codable, Identifiable {
+    struct Allocation: Codable, Identifiable {
+        let id: Int
+        let code, amount, currency: String
+    }
+    let id: Int
+    let stamp, amount, currency, actor, kind, method: String
+    let original, proof: Int?
+    let reason: String?
+    let parts: [Allocation]
+}
+
 struct Reservation: Codable, Identifiable {
+    let payment_history: [PaymentLine]?
+    let payment_methods: [String:String]?
+    var payment_method: String?
     let id, version, guests: Int
     let room, unit, code, total, remaining, currency: String
     let deadline: Double?

@@ -21,6 +21,7 @@
 <form method="post">{{ csrf_input(request) }}
 <input type="hidden" name="status" value="{{ booking.status }}"><input type="hidden" name="version" value="{{ booking.version }}"><input type="hidden" name="guest_name" value="{{ booking.guest_name }}">
 <label>{{ tr("Amount just returned to the guest","المبلغ الذي أعيد للضيف الآن") }} <input name="refund_payment" type="number" min="0.001" max="{{ booking.refund_due }}" step="0.001" required class="form-control"></label>
+{% with refund_field=true %}{% include "payment_method.html" %}{% endwith %}
 <button class="btn btn-primary">{{ tr("Record refund","تسجيل الاسترداد") }}</button>
 </form>{% endif %}
 </article>{% endif %}
