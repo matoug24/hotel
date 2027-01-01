@@ -140,18 +140,19 @@ async def form_error(request, exc):
         if exc.status_code < 400:
             return await http_exception_handler(request, exc)
         code, detail = exc.status_code, str(exc.detail)
+    headers = getattr(exc, "headers", None)
     if "/api/" in request.url.path or "text/html" not in request.headers.get(
         "accept", ""
     ):
         return JSONResponse(
-            {"detail": locale_context(request)["message"](detail)}, status_code=code
+            {"detail": locale_context(request)["message"](detail)}, status_code=code, headers=headers
         )
     branding = getattr(request.state, "listing_brand", {})
     return templates.TemplateResponse(
         request=request,
         name="error.html",
         context={"detail": detail, **branding},
-        status_code=code,
+        status_code=code, headers=headers,
     )
 
 
@@ -216,48 +217,35 @@ def login_action(
     context: str = Form(...),
     db: Session = Depends(get_db),
 ):
-    user = None
-    role = "staff"
-    config_id = None
-    if context == "owner":
-        if username == "owner" and pwd_context.verify(password, OWNER_HASH):
-            role = "admin_owner"
-        else:
-            return RedirectResponse(
-                "/owner_login?error=Invalid+Credentials", status_code=303
-            )
-    else:
-        config = (
-            db.query(models.SiteConfig)
-            .filter(models.SiteConfig.extension == context)
-            .first()
-        )
-        if not config:
-            return RedirectResponse("/", status_code=303)
-        if username == "owner" and pwd_context.verify(password, OWNER_HASH):
-            role = "admin_owner"
-            config_id = config.id
-        else:
-            user = (
-                db.query(models.User)
-                .filter(
-                    models.User.username == username,
-                    models.User.site_config_id == config.id,
-                )
-                .first()
-            )
-            if (
-                not user
-                or user.role not in {"admin", "staff"}
-                or not pwd_context.verify(password, user.password_hash)
-            ):
-                return RedirectResponse(
-                    f"/{context}/login?error=Invalid+Credentials", status_code=303
-                )
-            role = user.role
-            config_id = config.id
+    from access_controls import Attempts, audit_access
 
-    security.confirm_factor(db, user, code)
+    user = None
+    config_id = None
+    if context != "owner":
+        config = db.query(models.SiteConfig).filter_by(extension=context).first()
+        if not config:
+            audit_access(db, None, None, "Sign-in", "Web")
+            db.commit()
+            return RedirectResponse("/", status_code=303)
+        config_id = config.id
+    owner = username == "owner"
+    attempts = Attempts(db, "login", "owner" if owner else context, username)
+    if owner and pwd_context.verify(password, OWNER_HASH):
+        role = "admin_owner"
+    else:
+        if config_id:
+            user = db.query(models.User).filter_by(
+                username=username, site_config_id=config_id
+            ).first()
+        if not user or user.role not in {"admin", "staff"} or not pwd_context.verify(
+            password, user.password_hash
+        ):
+            attempts.failed(config_id, user, "Owner web" if owner or not config_id else "Web")
+            path = "/owner_login" if not config_id else f"/{context}/login"
+            return RedirectResponse(path + "?error=Invalid+Credentials", status_code=303)
+        role = user.role
+
+    attempts.authenticate(config_id, user, "Web" if user else "Owner web", code)
     sid = security.web_session(db, user, request)
     access_token = create_access_token(
         data={

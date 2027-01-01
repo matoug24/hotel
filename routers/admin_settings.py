@@ -327,6 +327,7 @@ def change_password(
     if context.get("is_owner"):
         raise HTTPException(403)
     set_password(user, new_password)
+    log_activity(db, user.site_config_id, user.username, "Password Reset", "Self", "Sessions invalidated")
     db.commit()
     return RedirectResponse(
         f"/{extension}/admin?success=Password+Changed#site", status_code=303
@@ -352,7 +353,7 @@ def change_staff_password(
         log_activity(
             db,
             config.id,
-            context["user"].username,
+            "Owner" if context["is_owner"] else context["user"].username,
             "Security",
             "Staff Password",
             "Password changed by Admin",
@@ -385,6 +386,9 @@ def update_user_password(
     )
     if user_to_update:
         set_password(user_to_update, new_password)
+        log_activity(db, user_to_update.site_config_id,
+                     "Owner" if context["is_owner"] else context["user"].username,
+                     "Password Reset", f"Account #{user_id}", "Sessions invalidated")
         db.commit()
     return RedirectResponse(
         f"/{extension}/admin?success=Password+Updated#users", status_code=303

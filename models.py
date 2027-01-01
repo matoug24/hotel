@@ -421,6 +421,13 @@ class Outbound(Base):
     state = Column(String, nullable=False, server_default="queued")
 
 
+class AccessWindow(Base):
+    __tablename__ = "access_windows"
+    key = Column(String(64), primary_key=True)
+    failures = Column(Integer, nullable=False)
+    ends = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class LoginEvent(Base):
     __tablename__ = "login_events"
     id = Column(Integer, primary_key=True)

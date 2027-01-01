@@ -85,6 +85,10 @@ def authenticated(request: Request, db: Session = Depends(get_db)):
 @router.post("/login")
 @limiter.limit("8/minute")
 def login(request: Request, data: Login, db: Session = Depends(get_db)):
+    from access_controls import Attempts
+
+    slug = data.slug.strip().lower()
+    attempts = Attempts(db, "login", slug, data.username.strip())
     user = (
         db.query(User)
         .join(SiteConfig)
@@ -96,10 +100,10 @@ def login(request: Request, data: Login, db: Session = Depends(get_db)):
         .first()
     )
     if not user or not pwd_context.verify(data.password, user.password_hash):
+        site = user.site_config_id if user else db.query(SiteConfig.id).filter_by(extension=slug).scalar()
+        attempts.failed(site, user, "iPhone")
         raise HTTPException(401, "Invalid Credentials")
-    from routers.security import confirm_factor
-
-    confirm_factor(db, user, data.code)
+    attempts.authenticate(user.site_config_id, user, "iPhone", data.code)
     secret = secrets.token_urlsafe(48)
     db.add(
         MobileSession(
@@ -138,6 +142,10 @@ def device(
 
 @router.post("/logout")
 def logout(auth=Depends(authenticated), db: Session = Depends(get_db)):
+    from core import log_activity
+    from access_controls import actor
+
+    log_activity(db, auth[1].site_config_id, actor(auth[1]), "Session revoked", "iPhone", "Logout")
     db.delete(auth[0])
     db.commit()
     return {"ok": True}

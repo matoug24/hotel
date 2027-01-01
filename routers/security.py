@@ -6,6 +6,7 @@ import io
 import os
 import secrets
 import time
+from datetime import timedelta
 
 import pyotp
 import qrcode
@@ -16,7 +17,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core import (
+    ACCESS_TOKEN_EXPIRE_MINUTES,
     SECRET_KEY,
+    secure_cookie_for_request,
+    verify_owner,
     get_config,
     limiter,
     log_activity,
@@ -26,8 +30,8 @@ from core import (
     verify_hotel_admin,
 )
 from database import get_db
-from dates import get_current_time
-from models import LoginEvent, MobileSession, User
+from dates import LIBYA_TZ, get_current_time
+from models import AuditLog, SiteConfig, LoginEvent, MobileSession, User
 
 router = APIRouter()
 vault = Fernet(
@@ -198,6 +202,8 @@ def revoke(
         db.delete(item)
     else:
         item.revoked = True
+    log_activity(db, user.site_config_id, user.username, "Session revoked",
+                 "iPhone" if kind == "mobile" else "Web", f"Session #{sid}")
     db.commit()
     return RedirectResponse(f"/{extension}/admin/security", 303)
 
@@ -221,6 +227,9 @@ def recover(
     db: Session = Depends(get_db),
 ):
     config = get_config(extension, db)
+    from access_controls import Attempts
+
+    attempts = Attempts(db, "recovery", config.id, username)
     user = (
         db.query(User)
         .filter_by(site_config_id=config.id, username=username)
@@ -228,7 +237,9 @@ def recover(
         .first()
     )
     if not user or not user.recovery or not pwd_context.verify(recovery, user.recovery):
+        attempts.failed(config.id, user, "Recovery", "Password Reset")
         raise HTTPException(403, "Invalid Credentials")
+    attempts.clear()
     set_password(user, password)
     user.mfa = user.recovery = user.last_totp = None
     db.query(MobileSession).filter_by(user_id=user.id).delete()
@@ -239,7 +250,71 @@ def recover(
         user.username,
         "Security",
         "Account recovery",
-        "Recovery code used",
+        "Password reset, authenticator removed and all sessions revoked",
     )
     db.commit()
     return RedirectResponse(f"/{extension}/login", 303)
+
+
+def active_owner_sessions(db):
+    return db.query(LoginEvent).filter(
+        LoginEvent.user_id.is_(None),
+        LoginEvent.revoked.is_(False),
+        LoginEvent.created > get_current_time() - timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+    )
+
+
+def browser_name(device):
+    for marker, name in (("Edg/", "Edge"), ("CriOS/", "Chrome"), ("Chrome/", "Chrome"),
+                         ("Firefox/", "Firefox"), ("Safari/", "Safari")):
+        if marker in device:
+            return name
+    return "Browser"
+
+
+@router.get("/owner/security")
+def owner_security(request: Request, auth=Depends(verify_owner), db: Session = Depends(get_db)):
+    from credential_config import production
+    from domains import HOSTS, PLATFORM
+
+    sessions = [
+        dict(id=row.id, current=row.token == request.state.owner_sid,
+             browser=browser_name(row.device), created=row.created.astimezone(LIBYA_TZ))
+        for row in active_owner_sessions(db).order_by(LoginEvent.created.desc())
+    ]
+    events = (
+        db.query(AuditLog, SiteConfig.extension)
+        .outerjoin(SiteConfig, SiteConfig.id == AuditLog.site_config_id)
+        .filter(AuditLog.action.in_(("Security", "Password Reset", "Sign-in", "Session revoked",
+                                    "Support access", "Proof viewed", "Export")))
+        .order_by(AuditLog.id.desc()).limit(100).all()
+    )
+    trusted = (PLATFORM in HOSTS and "." in PLATFORM and
+               all(host and "*" not in host and "/" not in host for host in HOSTS))
+    return templates.TemplateResponse(
+        request=request, name="owner_security.html",
+        context=dict(sessions=sessions, events=events, production=production(),
+                     factor=bool(os.getenv("OWNER_TOTP_SECRET")), trusted=trusted,
+                     https=request.url.scheme == "https", secure=secure_cookie_for_request(request)),
+    )
+
+
+@router.post("/owner/security/revoke")
+def owner_revoke(request: Request, sid: int = Form(..., ge=0),
+                 auth=Depends(verify_owner), db: Session = Depends(get_db)):
+    query = active_owner_sessions(db)
+    if sid:
+        query = query.filter_by(id=sid)
+    rows = query.order_by(LoginEvent.id).with_for_update().all()
+    if not rows:
+        raise HTTPException(404)
+    current = any(row.token == request.state.owner_sid for row in rows)
+    for row in rows:
+        row.revoked = True
+    log_activity(db, None, "Owner", "Session revoked", "Web",
+                 f"Session #{sid}" if sid else f"All sessions ({len(rows)})")
+    db.commit()
+    response = RedirectResponse("/owner_login" if current else "/owner/security", 303)
+    if current:
+        response.delete_cookie("access_token")
+    return response

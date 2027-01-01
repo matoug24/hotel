@@ -129,6 +129,7 @@ MESSAGES = {
     "Delete Season": "حذف موسم",
     "Block Unit": "حجب وحدة",
     "Unblock Unit": "إتاحة وحدة",
+    "Too many attempts. Try again later.": "محاولات كثيرة. يرجى المحاولة لاحقاً.",
     "Invalid Credentials": "بيانات الدخول غير صحيحة",
     "Admin permission required": "يتطلب هذا الإجراء صلاحية المدير",
     "Not Found": "الصفحة غير موجودة",

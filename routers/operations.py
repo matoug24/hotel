@@ -386,7 +386,7 @@ def export(
     stream = io.BytesIO()
     wb.save(stream)
     log_activity(
-        db, site.id, auth["user"].username, "Export", site.extension, f"{start} – {end}"
+        db, site.id, "Owner" if auth["is_owner"] else auth["user"].username, "Export", site.extension, f"{start} – {end}"
     )
     db.commit()
     return Response(
@@ -955,8 +955,12 @@ def proof(extension: str, aid: int, auth=Depends(admin), db: Session = Depends(g
     item, b = action_for(db, aid, auth["config"])
     if not item.image:
         raise HTTPException(404)
+    image = item.image
+    log_activity(db, b.site_config_id, "Owner" if auth["is_owner"] else auth["user"].username,
+                 "Proof viewed", f"Proof #{aid}", f"Booking #{b.id}")
+    db.commit()
     return Response(
-        item.image,
+        image,
         media_type="image/jpeg",
         headers={"Content-Disposition": 'inline; filename="receipt.jpg"'},
     )

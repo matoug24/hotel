@@ -263,6 +263,7 @@ def verify_session(request: Request, db: Session):
             and username == "owner"
             and payload.get("platform") is True
         ):
+            request.state.owner_sid = payload["sid"]
             return {
                 "config": None,
                 "user": models.User(username="SiteOwner", role="admin"),
@@ -334,11 +335,15 @@ def verify_hotel_admin(request: Request, db: Session = Depends(get_db)):
             if not config:
                 raise HTTPException(404, "Property not found")
             session_data["config"] = config
-            if request.url.path.rstrip("/") == f"/{ext}/admin":
-                log_activity(
-                    db, config.id, "Owner", "Support access", ext, "Opened dashboard"
-                )
-                db.commit()
+            # Use the route template so paths and queries cannot leak guest data.
+            route = request.scope["route"].path
+            if route.endswith("/admin/desk"):
+                tab = request.query_params.get("tab", "requests")
+                if tab in {"messages", "requests", "units", "help", "design", "sales", "rules", "sessions"}:
+                    route += " / " + tab
+            log_activity(db, config.id, "Owner", "Support access", ext,
+                         f"{request.method} {route}")
+            db.commit()
     return session_data
 
 

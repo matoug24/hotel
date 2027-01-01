@@ -212,9 +212,13 @@ def logout(request: Request, db=Depends(get_db)):
     if token:
         try:
             payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-            db.query(models.LoginEvent).filter_by(token=payload.get("sid")).update(
-                {"revoked": True}
-            )
+            changed = db.query(models.LoginEvent).filter_by(
+                token=payload.get("sid"), revoked=False
+            ).update({"revoked": True})
+            if changed:
+                uid = payload.get("uid")
+                log_activity(db, payload.get("config_id"), f"Account #{uid}" if uid else "Owner",
+                             "Session revoked", "Web", "Logout")
             db.commit()
             config_id = payload.get("config_id")
             if config_id:

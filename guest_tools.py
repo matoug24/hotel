@@ -197,23 +197,34 @@ def retrieve(
     from routers.public import issue_receipt
 
     config = followup_config(extension, db)
-    check_phone(request, config, guest_phone, otp, "manage")
-    code = booking_code.upper().strip()
-    query = db.query(models.Booking).filter_by(site_config_id=config.id)
-    if code.startswith("GRP-"):
-        rows = query.filter_by(group_code=code).order_by(models.Booking.id).all()
-    else:
-        rows = query.filter_by(booking_code=code).all()
-    if (
-        not rows
-        or len(phone(guest_phone)) < 8
-        or any(
-            not hmac.compare_digest(phone_key(guest_phone), phone_key(row.guest_phone))
-            for row in rows
-        )
-    ):
-        raise HTTPException(404, "Check your booking code and phone")
-    return issue_receipt(request, config, rows)
+    from access_controls import Attempts
+
+    attempts = Attempts(db, "lookup", config.id, booking_code.upper().strip())
+    try:
+        check_phone(request, config, guest_phone, otp, "manage")
+        code = booking_code.upper().strip()
+        query = db.query(models.Booking).filter_by(site_config_id=config.id)
+        if code.startswith("GRP-"):
+            rows = query.filter_by(group_code=code).order_by(models.Booking.id).all()
+        else:
+            rows = query.filter_by(booking_code=code).all()
+        if (
+            not rows
+            or len(phone(guest_phone)) < 8
+            or any(
+                not hmac.compare_digest(phone_key(guest_phone), phone_key(row.guest_phone))
+                for row in rows
+            )
+        ):
+            raise HTTPException(404, "Check your booking code and phone")
+    except HTTPException as exc:
+        if exc.status_code in {403, 404}:
+            attempts.failed()
+        raise
+    response = issue_receipt(request, config, rows)
+    attempts.clear()
+    db.commit()
+    return response
 
 
 def proof_image(upload):
