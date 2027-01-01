@@ -6,7 +6,7 @@
       <bdi id="selectedDates"></bdi>
       <dl>
       {% for key,label in [('base',tr('Base price','السعر الأساسي')),('adjustment',tr('Rate adjustments','تعديلات السعر')),('discount',tr('Online discount','خصم إلكتروني')),('extras',tr('Extras','الإضافات')),('required',tr('Minimum payment','الدفعة المطلوبة')),('balance',tr('After minimum payment','بعد الدفعة المطلوبة'))] %}
-        <div {{ 'hidden' if not preview or key not in ['extras','required'] }}><dt>{{ label }}</dt><dd data-amount="{{ key }}">{{ (pricing.extras if key=='extras' else preview_min) if preview }}</dd></div>
+        <div {{ 'hidden' if not preview or key not in ['extras','required'] or (key=='required' and payment_terms(config).mode=='any') }}><dt>{{ label }}</dt><dd data-amount="{{ key }}">{{ (pricing.extras if key=='extras' else preview_min) if preview }}</dd></div>
       {% endfor %}
       </dl>
       <p id="agreeDeposit" {% if payment_terms(config).mode!='any' %}hidden{% endif %}>{{ tr('Agree a deposit with the property','اتفق على عربون مع المنشأة') }}</p>
@@ -15,4 +15,3 @@
     {% if not hall %}<div data-picker="booking"></div>{% endif %}
   </div>
 </aside>
-{% if not preview %}<script defer src="/static/checkout.js"></script>{% endif %}

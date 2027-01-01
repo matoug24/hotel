@@ -139,7 +139,10 @@ def quote(
                         quantity=rooms_needed,
                     )
                 ],
-                "error": context(request)["message"](
+                "error": context(request)["tr"](
+                    "This session is no longer available on this date.",
+                    "هذه الفترة لم تعد متاحة في هذا التاريخ.",
+                ) if config.site_type == "hall" else context(request)["message"](
                     "عدد الغرف المطلوب غير متاح لهذه التواريخ"
                 ),
             },

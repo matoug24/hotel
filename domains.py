@@ -27,7 +27,7 @@ HOSTS = {
 }
 PUBLIC_IPV4 = os.getenv("PUBLIC_IPV4", "").strip()
 PUBLIC_PATH = re.compile(
-    r"/(?:search|search_hall|space/[0-9]+|book/(?:[0-9]+|confirm)|api/(?:calendar_events|calculate_price)|manage|verify-phone|receipt/[a-f0-9]{32}(?:/request)?)?"
+    r"/(?:search|search_hall|space/[0-9]+|book/(?:[0-9]+|confirm|check)|api/(?:calendar_events|calculate_price)|manage|verify-phone|receipt/[a-f0-9]{32}(?:/request)?)?"
 )
 
 

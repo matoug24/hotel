@@ -127,6 +127,7 @@ def send_phone(
 
     response = JSONResponse(
         {
+            "masked": "•••• " + number[-4:],
             "message": ("Demo " + code)
             if code
             else tr("Check your SMS", "تحقق من الرسائل النصية")

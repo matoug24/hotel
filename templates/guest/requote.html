@@ -8,13 +8,32 @@
     <p>{{ copy_for(room,'name') }} · {{ fields.check_in }} – {{ fields.check_out }} · × {{ fields.rooms_needed }}</p>
     {% if not previous %}<p>{{ tr("Check the selected extras and total before continuing.","تحقق من الإضافات والإجمالي قبل المتابعة.") }}</p>{% endif %}
     {% if previous %}{% for key,service in previous.services.items() if key not in current.services %}<p role="alert">{{ tr("Removed extra","إضافة محذوفة") }} · {{ service[lang] }}</p>{% endfor %}{% endif %}
+    {% if difference is not none %}
+    <p class="alert alert-info fw-bold" id="quoteDifference">
+      {% if difference %}{{ tr("Total increased by","زاد الإجمالي بمقدار") if difference>0 else tr("Total decreased by","انخفض الإجمالي بمقدار") }} <bdi>{{ difference|abs }} {{ current.currency }}</bdi>
+      {% else %}{{ tr("Total unchanged","لم يتغير الإجمالي") }}{% endif %}
+    </p>
+    {% endif %}
+    {% if previous %}
+      {% for key,service in current.services.items() if previous.services.get(key)!=service %}
+        {% set old=previous.services.get(key) %}
+        <p class="alert alert-warning">{{ tr("Updated extra","إضافة معدلة") if old else tr("Added extra","إضافة جديدة") }} ·
+          {% if old %}<del>{{ old[lang] }} <bdi>{{ old.price }} {{ previous.currency }}</bdi></del> · {% endif %}
+          <strong>{{ service[lang] }} <bdi>{{ service.price }} {{ current.currency }}</bdi></strong>
+        </p>
+      {% endfor %}
+    {% endif %}
     <div class="row">
     {% for label,q in [(tr('Previous','السابق'),previous),(tr('Current','الحالي'),current)] if q %}
       <section class="col-md-6">
         <h2>{{ label }}</h2>
         <dl>
         {% for key,title in [('base',tr('Base price','السعر الأساسي')),('adjustment',tr('Rate adjustments','تعديلات السعر')),('discount',tr('Discount','الخصم')),('extras',tr('Extras','الإضافات')),('total',tr('Total','الإجمالي')),('required',tr('Minimum payment','الدفعة المطلوبة'))] %}
+          {% if key=='required' and q.mode=='any' %}
+          <dt>{{ tr("Deposit","العربون") }}</dt><dd>{{ tr("Agree a deposit with the property","اتفق على عربون مع المنشأة") }}</dd>
+          {% else %}
           <dt>{{ title }}</dt><dd><bdi>{{ q[key] }} {{ q.currency }}</bdi></dd>
+          {% endif %}
           {% if key=='extras' %}{% for service in q.services.values() %}<dd>{{ service[lang] }} · {{ service.price }} × {{ q.count }}</dd>{% endfor %}{% endif %}
         {% endfor %}
         </dl>
@@ -22,13 +41,14 @@
     {% endfor %}
     </div>
     <p>{{ tr("Pay by · Tripoli","مهلة الدفع بتوقيت طرابلس") }} <bdi>{{ deadline_text }}</bdi></p>
-    <form method="post" action="{{ public_path }}/book/confirm">
+    <form data-requote method="post" action="{{ public_path }}/book/confirm">
       {{ csrf_input(request) }}
       {% for key,value in fields.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
       {% for key in current.services %}<input type="hidden" name="services" value="{{ key }}">{% endfor %}
       <input type="hidden" name="quote_token" value="{{ token }}">
       {% include 'verify.html' %}
       <button class="action" type="submit">{{ tr("Accept updated quote and reserve","أوافق على السعر المحدّث وأحجز") }}</button>
+      <button class="lookup" type="submit" name="edit_selection" value="1" formnovalidate>{{ tr("Edit selection","تعديل الاختيارات") }}</button>
       <a href="{{ home }}">{{ tr("Cancel","إلغاء") }}</a>
     </form>
   </div>

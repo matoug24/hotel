@@ -5,6 +5,7 @@ import os
 import re
 import uuid
 from datetime import timedelta, timezone
+from decimal import Decimal
 from math import ceil
 from typing import Optional
 
@@ -451,6 +452,7 @@ def book_page(
     )
 
 
+@router.post("/{extension}/book/check", name="check_submission")
 @router.post("/{extension}/book/confirm")
 @limiter.limit(booking_limit, key_func=get_rate_limit_key)
 def book_confirm(
@@ -467,6 +469,7 @@ def book_confirm(
     check_out: str = Form(...),
     rooms_needed: int = Form(1),
     guests_count: int = Form(1),
+    edit_selection: bool = Form(False),
     quote_token: str = Form(""),
     request_key: str = Form(..., pattern="^[a-f0-9]{32}$"),
     db: Session = Depends(get_db),
@@ -474,7 +477,8 @@ def book_confirm(
     from guest_tools import check_phone
     from localization import language
 
-    config = public_config(extension, db, lock=True)
+    checking = request.scope["route"].name == "check_submission"
+    config = followup_config(extension, db) if checking else public_config(extension, db, lock=True)
     # Bind recovery to the signed browser cookie and the exact business fields.
     # OTPs and transient quote signatures are never stored or replayed.
     fingerprint = hmac.new(SECRET_KEY.encode(), json.dumps([
@@ -504,6 +508,9 @@ def book_confirm(
             **getattr(request.state, "listing_brand", {}), "show_followup": True,
         }
         raise HTTPException(409, "Use booking follow-up to check this request. استخدم متابعة الحجز للتحقق من الطلب.")
+    if checking:
+        # A status request can race a still-uncommitted reservation.
+        raise HTTPException(409, "Use booking follow-up to check this request.")
     room = room_type_for_config(db, config.id, room_id, for_update=True)
     if not room:
         raise HTTPException(404)
@@ -541,6 +548,9 @@ def book_confirm(
             ),
         )
 
+    if edit_selection:
+        return reject(None)
+
     if updates and (
         updates != config.options.get("channel")
         or updates not in ("sms", "whatsapp", "email")
@@ -576,6 +586,8 @@ def book_confirm(
     if rate <= 0:
         return reject("Rate unavailable. السعر غير متاح")
     previous = booking_quotes.read(quote_token)
+    if previous and (previous.get("kind") != "guest" or previous.get("site") != config.id):
+        previous = None
     if previous != snapshot or selected != services:
         return templates.TemplateResponse(
             request=request,
@@ -585,9 +597,9 @@ def book_confirm(
                 config=config,
                 logo_url=logo(config),
                 room=room,
-                previous=previous
-                if previous and previous.get("kind") == "guest"
-                else None,
+                previous=previous,
+                difference=Decimal(snapshot["total"]) - Decimal(previous["total"])
+                if previous and previous["currency"] == snapshot["currency"] else None,
                 current=snapshot,
                 deadline_text=hold_deadline(config, start).strftime("%Y-%m-%d %H:%M"),
                 token=booking_quotes.sign(snapshot),

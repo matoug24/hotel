@@ -12,7 +12,7 @@ function suggestDates(node, options, start, end){
   }
 }
 
-(() => {
+function connectDates(){
   const form=document.querySelector('form[data-dates]');
   if(!form)return;
   const cfg=document.body.dataset, fields=form.elements;
@@ -241,4 +241,6 @@ function suggestDates(node, options, start, end){
     load(monthStart(arrival.value));
     arrival.dispatchEvent(new Event('input',{bubbles:true}));
   }
-})();
+}
+connectDates();
+document.addEventListener('checkout:render',connectDates);
