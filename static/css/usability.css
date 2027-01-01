@@ -15,3 +15,14 @@ body .steps{flex-wrap:wrap}
 body .date-dialog{max-width:96vw}
 body input,body select{max-width:100%;min-width:0}
 }
+.receipt .status-tools {display:flex;align-items:center;gap:.7rem 1rem;flex-wrap:wrap;margin-block:1rem}
+.receipt .status-tools [data-update]:not(:empty) {flex-basis:100%}
+.receipt .next-step,.receipt .proof-field {border-inline-start:3px solid currentColor;background:color-mix(in srgb,currentColor 5%,transparent);padding:.85rem 1rem;margin-block:1rem;overflow-wrap:anywhere}
+.receipt .proof-field label,.receipt .proof-field input[type=file] {display:block;min-width:0;width:100%;max-width:100%;margin-block:.55rem}
+.receipt .proof-field [hidden] {display:none!important}
+.receipt .proof-field img {display:block;width:100%;max-height:24rem;object-fit:contain}
+.receipt .proof-field p:empty {display:none}
+.receipt .selection-total {display:block;font-weight:600;margin-block:.8rem}
+.receipt [data-proof] {min-width:0;max-width:100%}
+.receipt [data-proof] button {white-space:normal;overflow-wrap:anywhere}
+.receipt [aria-busy=true] {opacity:.75}

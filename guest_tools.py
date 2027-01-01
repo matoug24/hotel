@@ -229,24 +229,25 @@ def retrieve(
 
 def proof_image(upload):
     if not upload:
-        raise HTTPException(400, "Invalid request")
+        raise HTTPException(400, "Choose a receipt image.")
     raw = upload.file.read(5 * 1024 * 1024 + 1)
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "Choose an image of 5 MB or less.")
     try:
-        if len(raw) > 5 * 1024 * 1024:
-            raise ValueError()
         with Image.open(io.BytesIO(raw)) as img:
-            if (
-                img.format not in {"JPEG", "PNG", "WEBP"}
-                or img.width * img.height > 15000000
-            ):
-                raise ValueError()
+            if img.format not in {"JPEG", "PNG", "WEBP"}:
+                raise HTTPException(400, "Use a JPEG, PNG or WebP image.")
+            if img.width * img.height > 15000000:
+                raise HTTPException(400, "Reduce the image to 15 megapixels or less.")
             image = ImageOps.exif_transpose(img).convert("RGB")
             image.thumbnail((1800, 1800))
             out = io.BytesIO()
             image.save(out, "JPEG", quality=88)
             return out.getvalue()
-    except (OSError, ValueError, Image.DecompressionBombError):
-        raise HTTPException(400, "Invalid request")
+    except Image.DecompressionBombError:
+        raise HTTPException(400, "Reduce the image to 15 megapixels or less.")
+    except (OSError, ValueError, SyntaxError):
+        raise HTTPException(400, "Cannot read this image. Choose a new photo or screenshot.")
 
 
 @router.post("/{extension}/receipt/{receipt_id}/request")
@@ -260,12 +261,28 @@ def submit(
     kind: str = Form(...),
     details: str = Form("", max_length=1000),
     proof: UploadFile | None = File(None),
+    upload_id: str = Form("", max_length=32),
     db: Session = Depends(get_db),
 ):
     from routers.public import receipt_rows
 
     config = followup_config(extension, db, write=True)
     allowed = receipt_rows(request, config, receipt_id, db)
+    # The property lock above serializes retries, even after staff review.
+    marker = {}
+    if upload_id and kind in {"proof", "group_proof"}:
+        if not re.fullmatch("[0-9a-f]{32}", upload_id):
+            raise HTTPException(400, "Invalid request")
+        marker = {"upload_id": upload_id}
+        previous = {
+            b.id for b in allowed for a in b.actions
+            if a.kind == "proof" and isinstance(a.original, dict) and a.original.get("upload_id") == upload_id
+        }
+        if previous:
+            selected = set(room_ids) if kind == "group_proof" else {booking_id}
+            if previous != selected:
+                raise HTTPException(409, "Invalid request")
+            return RedirectResponse(f"{request.state.public_path}/receipt/{receipt_id}?sent=1", 303)
     if kind == "group_proof":
         rows = [b for b in allowed if b.id in room_ids]
         if (
@@ -297,7 +314,7 @@ def submit(
                     batch=batch,
                     image=image if index == 0 else None,
                     text=b.group_code,
-                    original={"paid": str(b.deposit_amount), "version": b.version},
+                    original={"paid": str(b.deposit_amount), "version": b.version, **marker},
                 )
             )
             notifications.record(db.connection(), b, "proof")
@@ -345,7 +362,7 @@ def submit(
             kind=kind,
             text=details.strip(),
             image=image,
-            original=b.selection(),
+            original=marker if marker else b.selection(),
         )
     )
     notifications.record(db.connection(), b, kind)

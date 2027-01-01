@@ -711,7 +711,8 @@ def show_receipt(request, config, bookings, path):
             "bookings": bookings,
             "receipt_path": path,
             "pending": pending,
-            "remaining_seconds": max(0, int((pending.hold_until - now).total_seconds()))
+            "checked_at": now.strftime("%H:%M:%S"),
+            "remaining_seconds": max(0, int(pending.hold_until.timestamp()) + 1 - int(now.timestamp()))
             if pending
             else 0,
             "total_cost": sum(

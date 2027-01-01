@@ -1,0 +1,13 @@
+<div class="proof-field">
+  <label>{{ tr("Transfer receipt","إيصال التحويل") }}
+    <small class="d-block" dir="ltr">JPEG · PNG · WebP · {{ tr("up to 5 MB and 15 megapixels","حتى 5 ميغابايت و15 ميغابكسل") }}</small>
+    <input class="form-control" type="file" accept="image/jpeg,image/png,image/webp" name="proof" required>
+  </label>
+  <p role="status" data-file-note></p>
+  <button type="button" class="lookup" data-resize hidden>{{ tr("Resize on this device","تصغير الصورة على هذا الجهاز") }}</button>
+  <div data-preview-box hidden>
+    <img data-receipt-preview alt="{{ tr('Resized transfer receipt','معاينة إيصال التحويل المصغر') }}">
+    <a data-enlarge target="_blank" rel="noopener">{{ tr("Inspect full image","عرض الصورة بالحجم الكامل") }}</a>
+    <label><input type="checkbox" data-legible> {{ tr("I can read the amount, date and transfer reference.","تأكدت من وضوح المبلغ والتاريخ ورقم التحويل.") }}</label>
+  </div>
+</div>

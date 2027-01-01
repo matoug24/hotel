@@ -1,3 +1,5 @@
 {% set page_kind = "receipt" %}
 {% extends "guest/base.html" %}
-{% block content %}{% include "guest/receipt.html" %}{% endblock %}
+{% block content %}{% include "guest/receipt.html" %}
+<script defer src="/static/voucher.js"></script>
+{% if not preview %}<script defer src="/static/receipt.js"></script>{% endif %}{% endblock %}

@@ -1,0 +1,16 @@
+{% set proofs=b.actions|selectattr('kind','equalto','proof')|list %}
+{% set latest=proofs|last if proofs else none %}
+{% if b.receipt_status in ['cancelled','expired'] %}
+  <p class="next-step">{{ tr("This hold has expired.","انتهت مهلة الحجز.") if b.receipt_status=='expired' else tr("This reservation is closed.","هذا الحجز مغلق.") }}
+  {{ tr("Do not pay for this reservation. If you already sent money, contact the property with your booking code and receipt.","لا تدفع لهذا الحجز. إذا أرسلت المال بالفعل، تواصل مع المنشأة واذكر رمز الحجز وأرفق إيصال التحويل.") }}</p>
+{% elif latest and latest.result=='open' %}
+  <p class="next-step">{{ tr("Proof received. The property is checking your transfer. Check here for the result and contact the property before paying again.","تم استلام الإثبات. تراجع المنشأة التحويل. تابع النتيجة هنا وتواصل مع المنشأة قبل الدفع مجدداً.") }}</p>
+{% elif latest and latest.result=='declined' and b.balance_due %}
+  <p class="next-step">{{ tr("The property declined the proof. Check the explanation below and contact the property before sending more money.","رفضت المنشأة الإثبات. راجع السبب أدناه وتواصل مع المنشأة قبل تحويل أي مبلغ آخر.") }}</p>
+{% elif b.receipt_status=='pending' %}
+  <p class="next-step">{{ tr("Send the transfer receipt below after paying. Your booking stays on hold until the property confirms it.","أرسل إيصال التحويل أدناه بعد الدفع. يبقى الحجز مؤقتاً حتى تؤكده المنشأة.") }}</p>
+{% elif b.balance_due is not none %}
+  <p class="next-step">{% if latest and latest.result=='accepted' %}{{ tr("Transfer verified.","تم التحقق من التحويل.") }} {% endif %}
+  {% if b.balance_due>0 %}{{ tr("Balance due","المبلغ المتبقي") }} <bdi>{{ b.balance_due }} {{ config.currency }}</bdi>. {{ tr("Check with the property before sending another payment.","تواصل مع المنشأة قبل إرسال دفعة أخرى.") }}
+  {% else %}{{ tr("No further payment is due. Keep your booking code.","لا توجد مبالغ أخرى مستحقة. احتفظ برمز حجزك.") }}{% endif %}</p>
+{% endif %}

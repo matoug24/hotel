@@ -1,5 +1,5 @@
 // Receipt data remains in the current browser, including Arabic glyph shaping.
-(() => {
+function bindVoucher() {
   const root = document.querySelector('section.receipt');
   const cards = [...root.querySelectorAll('[data-booking]')];
   const text = node => node.innerText.trim();
@@ -49,9 +49,11 @@
   if (timer) {
     const end = Date.now() + Number(timer.dataset.countdown)*1000;
     const tick = () => {
+      if (!root.isConnected) return;
       const left = Math.max(0,Math.ceil((end-Date.now())/1000));
       timer.textContent = left ? [Math.floor(left/3600), Math.floor(left/60)%60, left%60].map(n=>String(n).padStart(2,'0')).join(':') : timer.dataset.expired;
       if (left) setTimeout(tick,1000);
+      else root.dispatchEvent(new Event('hold-ended', {bubbles:true}));
     };
     tick();
   }
@@ -131,4 +133,6 @@
     return new Blob(chunks,{type:'application/pdf'});
   }
   root.querySelector('[data-pdf]').onclick=()=>download(pdf(),'reservation.pdf');
-})();
+}
+document.addEventListener('receipt-updated', bindVoucher);
+bindVoucher();
