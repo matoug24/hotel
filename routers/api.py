@@ -31,6 +31,7 @@ def calendar(
     end: str,
     room_id: int | None = None,
     day_visit: bool = False,
+    stay_start: str | None = None,
     db: Session = Depends(get_db),
 ):
     config = public_config(extension, db)
@@ -46,7 +47,7 @@ def calendar(
     last = min(
         last, datetime.combine(now.date() + timedelta(days=366), datetime.min.time())
     )
-    if last <= first:
+    if last <= first and not stay_start:
         return []
     rooms = [
         r for r in config.rooms if r.is_active and (room_id is None or room_id == r.id)
@@ -57,7 +58,29 @@ def calendar(
         config.site_type == "resort" and config.options.get("day_use")
     ):
         raise HTTPException(400, "Day visits unavailable")
-    windows = [Inventory(db, r, first, last + timedelta(days=1)) for r in rooms]
+    # A daily count cannot tell whether one physical unit is free throughout.
+    # The optional arrival check deliberately ignores party size.
+    window_start, window_end = first, last + timedelta(days=1)
+    if stay_start:
+        if day_visit or config.site_type == "hall":
+            raise HTTPException(400, "Invalid overnight selection")
+        try:
+            maximum = config.max_booking_days or 10
+            date = datetime.strptime(stay_start, "%Y-%m-%d").date()
+            arrival, latest = parse_hotel_datetimes(
+                stay_start, (date + timedelta(days=maximum)).isoformat(), config
+            )
+        except (ValueError, OverflowError):
+            raise HTTPException(400, "Invalid arrival")
+        try:
+            validate_dates(config, arrival, latest)
+        except ValueError:
+            # A stale arrival must not prevent browsing another date.
+            maximum = 0
+        else:
+            window_start = min(first, arrival)
+            window_end = max(window_end, latest)
+    windows = [Inventory(db, r, window_start, window_end) for r in rooms]
     events = []
     day = first
     while day < last:
@@ -89,6 +112,21 @@ def calendar(
             }
         )
         day = tomorrow
+    if stay_start:
+        # Availability is monotone for longer stays with the same arrival.
+        # Check the departure boundary at 11:00, before the next arrival.
+        low, high = 0, maximum
+        while low < high:
+            nights = (low + high + 1) // 2
+            leave = latest - timedelta(days=maximum - nights)
+            if any(window.available(arrival, leave) for window in windows):
+                low = nights
+            else:
+                high = nights - 1
+        return {
+            "events": events,
+            "last_departure": (date + timedelta(days=low)).isoformat(),
+        }
     return events
 
 

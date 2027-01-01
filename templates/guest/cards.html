@@ -15,7 +15,7 @@
     </div>
     <div class="listing">
       <small>{{ tr('Capacity','السعة') }} · {{ room.capacity }} {{ tr('guests','ضيوف') }}</small>
-      <h3><a href="{{ public_path }}/space/{{ room.id }}{% if results %}?{% if hall %}booking_date={{ booking_date }}{% else %}check_in={{ check_in }}&check_out={{ check_out }}&guests={{ guests }}{% endif %}{% endif %}">{{ copy_for(room,'name') }}</a></h3>
+      <h3><a href="{{ public_path }}/space/{{ room.id }}{% if results %}?{% if hall %}booking_date={{ booking_date }}&guests={{ guests }}{% else %}check_in={{ check_in }}&check_out={{ check_out }}&guests={{ guests }}{% endif %}{% endif %}">{{ copy_for(room,'name') }}</a></h3>
       <p>{{ copy_for(room,'description') or '' }}</p>
       <div class="offer">
         <div>
@@ -37,8 +37,14 @@
   </article>
 {% else %}
   <div>
+    {% if results and no_match=='capacity' %}
+    <p>{{ tr("This session cannot accommodate your group. Try a larger session.","سعة هذه الفترة لا تكفي لمجموعتك. جرّب فترة بسعة أكبر.") if hall else tr("Your group exceeds the capacity available in a single booking. Contact the property for options.","عدد الضيوف يتجاوز السعة المسموحة للحجز الواحد. تواصل مع المنشأة لمعرفة الخيارات.") }}</p>
+    {% elif results and no_match=='rate' %}
+    <p>{{ tr("No online rate is available for this selection. Contact the property for a price.","لا يوجد سعر إلكتروني لهذا الاختيار. تواصل مع المنشأة لمعرفة السعر.") }}</p>
+    {% else %}
     <p>{{ tr('This session is unavailable.','هذه الفترة غير متاحة.') if hall and results else tr('No rooms match your dates and party size.','لا توجد غرف متاحة لهذه التواريخ والمعايير.') if results else tr('No sessions are available right now.', 'لا توجد قاعات متاحة حالياً.') if hall else tr('No rooms available yet.','لا توجد غرف متاحة حالياً.') }}</p>
-    {% if results %}<a class="action" href="#search">{{ tr('Try other dates','جرب تواريخ مختلفة') }}</a>{% endif %}
+    {% endif %}
+    {% if results and no_match|default('dates')=='dates' %}<a class="action" href="#search">{{ tr('Try other dates','جرب تواريخ مختلفة') }}</a>{% endif %}
   </div>
 {% endfor %}
 </div>

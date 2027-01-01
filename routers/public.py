@@ -178,6 +178,7 @@ def alternative_dates(
         if (
             not room.is_active
             or not room.capacity
+            or (room.price_per_night or 0) <= 0
             or (hall and (room.session_type != session or guests > room.capacity))
         ):
             continue
@@ -193,7 +194,11 @@ def alternative_dates(
             validate_dates(config, a, b)
         except ValueError:
             continue
-        if any(len(window.available(a, b)) >= n for n, window in candidates):
+        if any(
+            len(window.available(a, b)) >= n
+            and online_quote(db, config.id, window.room.id, a, b, n)[0] > 0
+            for n, window in candidates
+        ):
             dates.append((a.date(), b.date()))
             if len(dates) == 3:
                 break
@@ -241,14 +246,18 @@ def hotel_search(
     except ValueError:
         return search_error(request, config)
     rooms = []
+    reason = "capacity" if any(r.is_active for r in config.rooms) else "dates"
     for room in config.rooms:
         if not room.is_active or not room.capacity:
             continue
         needed = ceil(guests / room.capacity)
-        if needed > (config.max_rooms_per_booking or 2):
+        if needed > min(room.total_quantity or 0, config.max_rooms_per_booking or 2):
             continue
+        if reason == "capacity":
+            reason = "dates"
         available = Inventory(db, room, start, end).available(start, end)
         if len(available) >= needed:
+            reason = "rate"
             room.needed = needed
             room.available_count = len(available)
             room.dynamic_total, room.discount = online_quote(
@@ -265,6 +274,7 @@ def hotel_search(
             "check_in": check_in,
             "check_out": check_out,
             "guests": guests,
+            "no_match": reason,
             "duration": (end.date() - start.date()).days,
             "alternatives": []
             if rooms
@@ -313,13 +323,14 @@ def hall_search(
     except ValueError:
         return search_error(request, config)
     rooms = []
+    reason = "capacity"
     for room in config.rooms:
-        if (
-            room.is_active
-            and (room.capacity or 0) >= guests
-            and room.session_type == session_type
-            and Inventory(db, room, start, end).available(start, end)
-        ):
+        if not room.is_active or room.session_type != session_type or (room.capacity or 0) < guests:
+            continue
+        if reason == "capacity":
+            reason = "dates"
+        if Inventory(db, room, start, end).available(start, end):
+            reason = "rate"
             room.dynamic_total, room.discount = online_quote(
                 db, config.id, room.id, start, end, 1
             )
@@ -352,6 +363,7 @@ def hall_search(
             "rooms": rooms,
             "booking_date": booking_date,
             "guests": guests,
+            "no_match": reason,
             "other_sessions": other_sessions,
             "session_type": session_type,
             "alternatives": []

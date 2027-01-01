@@ -5,6 +5,8 @@
     <a href="#search">{{ tr('Change dates','تغيير التاريخ') }}</a>
   </div>
   <section id="search">{% include "guest/search.html" %}</section>
+  <p role="status" id="staleResults" class="alert alert-info" hidden>{{ tr("Your search changed. Search again for current prices and availability.","تغيّرت اختياراتك. أعد البحث لمعرفة الأسعار والتوفر الحاليين.") }}</p>
+  <div id="searchMatches">
   {% if hall %}<p>{{ tr("Sessions share one venue. Preparation time can affect availability.","الفترات في قاعة واحدة وقد يؤثر وقت التجهيز على التوفر.") }}</p>{% endif %}
   <p class="criteria">
     {% if hall %}{{ guests }} {{ tr("guests","ضيوف") }} · {{ booking_date }} · {{ copy_for(rooms[0],'name') if rooms else tr('Event date','تاريخ المناسبة') }}
@@ -19,4 +21,5 @@
   {% for start,end in alternatives %}
   <a class="lookup" href="{{ public_path }}/{% if hall %}search_hall?booking_date={{ start }}&guests={{ guests }}&session_type={{ session_type|urlencode }}{% else %}search?check_in={{ start }}&check_out={{ end }}&guests={{ guests }}{% endif %}"><bdi>{{ start }}{% if not hall and start!=end %} – {{ end }}{% endif %}</bdi></a>
   {% endfor %}</div>{% endif %}
+  </div>
 </section>

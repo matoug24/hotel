@@ -46,7 +46,27 @@ function connectDates(){
       else if(arrival.value===departure.value)departure.value='';
     }
     switchMode();
-    mode.onchange=()=>{switchMode();choosingEnd=false;arrival.dispatchEvent(new Event('input',{bubbles:true}));load(monthStart(arrival.value||cfg.today))};
+    mode.onchange=()=>{
+      switchMode();choosingEnd=false;
+      arrival.dispatchEvent(new Event('input',{bubbles:true}));
+      if(!arrival.value)load(monthStart(cfg.today));
+    };
+  }
+  const matches=document.getElementById('searchMatches');
+  if(matches){
+    const criteria=()=>JSON.stringify([arrival.value,departure?.value,fields.guests.value,fields.session_type?.value,dayUse]);
+    const searched=JSON.stringify([arrival.defaultValue,departure?.defaultValue,fields.guests.defaultValue,
+      fields.session_type?.querySelector('option[selected]')?.value,
+      !!(canVisit&&arrival.defaultValue&&arrival.defaultValue===departure.defaultValue)]);
+    function checkResults(){
+      matches.hidden=criteria()!==searched;
+      matches.inert=matches.hidden;
+      document.getElementById('staleResults').hidden=!matches.hidden;
+    }
+    form.addEventListener('input',checkResults);
+    form.addEventListener('change',checkResults);
+    window.addEventListener('pageshow',checkResults);
+    checkResults();
   }
   function remember(){
     if(dayUse)departure.value=arrival.value;
@@ -54,6 +74,7 @@ function connectDates(){
     for(const input of [arrival,departure,fields.guests,fields.session_type].filter(Boolean))if(input.value)q.set(input.name,input.value);
     if(fields.guests_count)q.set('guests',fields.guests_count.value);
     for(const a of document.querySelectorAll('a[href*="/space/"],a[href*="/book/"]:not([href*="?"]):not([data-original]),[data-original],[data-search-back]')){
+      if(matches?.contains(a))continue;
       const url=new URL(a.href);
       if(url.origin!==location.origin)continue;
       if(url.pathname.includes('/book/')){
@@ -82,7 +103,8 @@ function connectDates(){
   close.onclick=()=>modal.close();
   const panel=document.createElement('div');
   modal.append(close,panel);document.body.append(modal);
-  let month, events=new Map(), choosingEnd=false, request;
+  let month, events=new Map(), choosingEnd=false, request, latest='', loadedArrival='';
+  const stayStart=()=>departure&&!dayUse&&arrival.value>=cfg.today&&arrival.value<=limit?arrival.value:'';
   const monthStart=value=>new Date(value+'T00:00Z').setUTCDate(1);
   const shift=n=>new Date(month).setUTCMonth(new Date(month).getUTCMonth()+n);
   const room=()=>form.dataset.room||fields.session_type?.selectedOptions?.[0]?.dataset.room||'';
@@ -95,8 +117,11 @@ function connectDates(){
     if(arrival.value)departure.max=iso(time(arrival.value)+max*day);
     else departure.removeAttribute('max');
     const invalid=Number.isFinite(length)&&!(dayUse&&length===0)&&(length<min||length>max);
-    const msg=invalid?tr('Choose a stay of','اختر إقامة لمدة')+' '+min+'–'+max+' '+tr('nights','ليلة'):'';
-    departure.setCustomValidity(msg);
+    const unavailable=latest&&stayStart()===loadedArrival&&departure.value>latest;
+    const msg=invalid?tr('Choose a stay of','اختر إقامة لمدة')+' '+min+'–'+max+' '+tr('nights','ليلة'):unavailable?
+      tr('No room is free for the entire stay. Change your dates.','لا تتوفر غرفة طوال مدة الإقامة. غيّر التواريخ.'):'';
+    // Manual entries still get a fresh server check, even if the calendar is stale.
+    departure.setCustomValidity(invalid?msg:'');
     note.textContent=msg||(!Number.isFinite(length)?'':length===0?tr('Day visit','زيارة نهارية'):length+' '+tr('nights','ليلة'));
   }
   function select(value){
@@ -142,12 +167,13 @@ function connectDates(){
         const ending=!dayUse&&choosingEnd && (length>0||(dayUse&&length===0));
         const busy=events.get(date)===0;
         // A sold-out night is still a valid checkout boundary.
-        const blocked=date<cfg.today||(ending?((length<min&&length!==0)||length>max):date>limit||busy);
+        const crossesGap=ending&&latest&&date>latest;
+        const blocked=date<cfg.today||(ending?(length<min||length>max||crossesGap):date>limit||busy);
         const b=button(new Date(d).getUTCDate(),()=>select(date),blocked);
         b.dataset.date=date;
-        if(busy&&!ending)b.textContent+=' ×';
-        b.className=selected?'picked':date>arrival.value&&date<departure?.value?'inside':busy?'busy':events.has(date)?'free':'';
-        b.setAttribute('aria-label',date+(ending&&!blocked?tr(' · checkout',' · مغادرة'):busy?tr(' · full night or session',' · ليلة أو فترة محجوزة'):''));
+        if((busy&&!ending)||crossesGap)b.textContent+=' ×';
+        b.className=selected?'picked':date>arrival.value&&date<departure?.value?'inside':crossesGap||(!ending&&busy)?'busy':events.has(date)?'free':'';
+        b.setAttribute('aria-label',date+(crossesGap?tr(' · unavailable for full stay',' · غير متاح طوال الإقامة'):ending&&!blocked?tr(' · checkout',' · مغادرة'):busy?tr(' · full night or session',' · ليلة أو فترة محجوزة'):''));
         b.setAttribute('aria-pressed',String(selected));
         if(d===month)b.style.gridColumnStart=String(new Date(d).getUTCDay()+1);
         grid.append(b);
@@ -175,34 +201,52 @@ function connectDates(){
     }
   }
   async function load(value){
-    loading=true;failed=false;month=value;events.clear();render();
+    loading=true;failed=false;month=value;events.clear();
+    loadedArrival=stayStart();latest='';validate();render();
     request?.abort();const active=request=new AbortController();
     const params=new URLSearchParams({start:iso(month),end:iso(shift(1))});
+    if(loadedArrival)params.set('stay_start',loadedArrival);
     if(dayUse)params.set('day_visit','true');
     if(room())params.set('room_id',room());
+    const deadline=setTimeout(()=>active.abort(),10000);
     try{
       const res=await fetch(cfg.root+'/api/calendar_events?'+params,{signal:active.signal});
       if(!res.ok)throw Error();
-      const rows=await res.json();
+      const result=await res.json();
       if(request!==active)return;
+      const rows=Array.isArray(result)?result:result.events;
+      latest=result.last_departure||'';
+      validate();
       events=new Map(rows.map(r=>[r.start,Number(r.title)]));render();
     }catch{if(request===active)failed=true}
-    finally{if(request===active){loading=false;render()}}
+    finally{clearTimeout(deadline);if(request===active){loading=false;render()}}
   }
   opener.onclick=()=>{
     choosingEnd=!!(!dayUse&&departure&&arrival.value&&!departure.value);
     load(monthStart(arrival.value||cfg.today));modal.showModal();
   };
   fields.session_type?.addEventListener('change',()=>load(month));
-  for(const input of [arrival,departure].filter(Boolean))input.addEventListener('input',()=>{validate();if(input===arrival&&departure&&!dayUse&&!departure.value)choosingEnd=!!arrival.value;if(input===departure&&departure.value)choosingEnd=false;if(input.value&&month!==monthStart(input.value))load(monthStart(input.value));else render()});
+  for(const input of [arrival,departure].filter(Boolean))input.addEventListener('input',()=>{
+    validate();
+    if(input===arrival&&departure&&!dayUse&&!departure.value)choosingEnd=!!arrival.value;
+    if(input===departure&&departure.value)choosingEnd=false;
+    if(loadedArrival!==stayStart()||(input.value&&month!==monthStart(input.value))){
+      load(monthStart(input.value||cfg.today));
+    }else render();
+  });
   validate();load(monthStart(arrival.value||cfg.today));
   if(!form.dataset.quote)return;
   const output=form.querySelector('output');
   let active, timeout;
   const submit=form.querySelector('.action');
   async function recalculate(){
+    active?.abort();
     active=new AbortController();
     const {signal}=active;
+    const controller=active;
+    const deadline=setTimeout(()=>controller.abort(),10000);
+    output.textContent=tr('Checking price…','جارٍ التحقق من السعر…');
+    const key=selection();
     const units=departure?Math.ceil(Number(fields.guests.value)/Number(form.dataset.capacity)):1;
     const fd=new FormData();
     fd.set('room_id',room());
@@ -212,35 +256,47 @@ function connectDates(){
     fd.set('csrf_token',form.dataset.token);
     try{
       const response=await fetch(form.dataset.quote,{method:'POST',body:fd,signal});
+      if(response.status>=500||response.status===429)throw Error();
       const data=await response.json();
-      if(signal.aborted)return;
+      if(signal.aborted||key!==selection())return;
       if(!response.ok){
+        if(!data.error)throw Error();
         output.textContent=data.error||tr('Review your selection','راجع اختيارك');
         suggestDates(output,data.alternatives||[],arrival,departure);
         return;
       }
+      if(!data.quote_token||!(Number(data.total)>0))throw Error();
       output.textContent=tr('Total','الإجمالي')+' · '+data.total+' '+form.dataset.currency+
         (Number(data.discount)>0?' · '+tr('Saved','التوفير')+' '+data.discount:'');
       if(departure)output.textContent+=' · '+units+' '+tr('needed','مطلوب')+' / '+data.available+' '+tr('available','متاح');
+      quoted=key;
       submit.disabled=false;
     }catch{
-      if(signal.aborted)return;
-      output.textContent=tr('Check price at the next step','تحقق من السعر في الخطوة التالية');
-      submit.disabled=false;
-    }
+      if(controller!==active)return;
+      output.textContent=tr('Could not check this price.','تعذر التحقق من السعر.');
+      const retry=button(tr('Retry price','إعادة حساب السعر'),recalculate);
+      retry.className='lookup';
+      output.append(retry);
+    }finally{clearTimeout(deadline)}
   }
-  form.addEventListener('input',()=>{
-    active?.abort();clearTimeout(timeout);
-    output.textContent='';submit.disabled=false;
+  const selection=()=>JSON.stringify([arrival.value,departure?.value,fields.guests.value,room(),dayUse]);
+  let quoted='';
+  function refreshPrice(){
+    active?.abort();active=null;clearTimeout(timeout);
+    output.textContent='';submit.disabled=true;quoted='';
     if(!form.checkValidity())return;
-    output.textContent='…';submit.disabled=true;
+    output.textContent='…';
     timeout=setTimeout(recalculate,180);
-  });
-
-  if(arrival.value && arrival.validity.valid){
-    load(monthStart(arrival.value));
-    arrival.dispatchEvent(new Event('input',{bubbles:true}));
   }
+  form.addEventListener('input',refreshPrice);
+  form.addEventListener('submit',e=>{
+    if(submit.disabled||quoted!==selection()){
+      e.preventDefault();
+      refreshPrice();
+    }
+  });
+  window.addEventListener('pageshow',e=>{if(e.persisted)refreshPrice()});
+  refreshPrice();
 }
 connectDates();
 document.addEventListener('checkout:render',connectDates);
