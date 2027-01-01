@@ -1,4 +1,5 @@
-"""Scan exact Python pins with the public GitHub Advisory Database."""
+"""Match installed production and development packages to GitHub advisories."""
+import argparse
 import json
 import os
 import re
@@ -30,9 +31,9 @@ def new_critical(findings, packages):
     return critical
 
 
-def pins():
+def pins(files=("requirements.txt", "requirements-dev.txt")):
     packages = set()
-    for name in ("requirements.txt", "requirements-dev.txt"):
+    for name in files:
         for number, raw in enumerate(Path(name).read_text().splitlines(), 1):
             line = raw.partition("#")[0].strip()
             if not line or line == "-r requirements.txt":
@@ -46,18 +47,19 @@ def pins():
     return sorted(packages)
 
 
-def scan(packages, critical_only=False):
+def scan(packages):
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "dependency-check"}
     if os.getenv("GITHUB_TOKEN"):
         headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
     results = {}
-    versions = dict(p.split("@") for p in packages)
+    versions = {}
+    for package in packages:
+        name, version = package.split("@")
+        versions.setdefault(name, set()).add(version)
     names = sorted(versions)
     for start in range(0, len(names), 20):
         params = dict(ecosystem="pip", per_page=100,
                       affects=",".join(names[start:start + 20]))
-        if critical_only:
-            params["severity"] = "critical"
         endpoint = "https://api.github.com/advisories?"
         url = endpoint + urlencode(params)
         seen = set()
@@ -67,26 +69,97 @@ def scan(packages, critical_only=False):
             seen.add(url)
             with urlopen(Request(url, headers=headers), timeout=40) as response:
                 rows = json.load(response)
-                next_page = re.search(r'<([^>]+)>; rel="next"', response.headers.get("Link", ""))
+                links = response.headers.get("Link", "")
+                next_page = re.search(r'<([^>]+)>; rel="next"', links)
+                if not next_page and ('rel="next"' in links or (len(rows) == 100 and not links)):
+                    raise RuntimeError("Incomplete advisory pagination")
                 url = next_page[1] if next_page else None
             if not isinstance(rows, list):
                 raise RuntimeError("Unexpected advisory response")
             for row in rows:
-                if not row.get("withdrawn_at") and any(
-                    affected(name, version, vuln)
-                    for vuln in row["vulnerabilities"]
-                    for name, version in versions.items()
-                ):
-                    results[row["ghsa_id"]] = row["severity"]
+                if row.get("withdrawn_at"):
+                    continue
+                ghsa, severity = row["ghsa_id"], row["severity"]
+                if not re.fullmatch(r"GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}", ghsa):
+                    raise ValueError("Invalid advisory identifier")
+                if severity not in {"critical", "high", "medium", "low"} or not row["vulnerabilities"]:
+                    raise ValueError("Missing advisory information")
+                for vuln in row["vulnerabilities"]:
+                    name = canonicalize_name(vuln["package"]["name"])
+                    for version in versions.get(name, ()):
+                        if affected(name, version, vuln):
+                            results[(ghsa, name + "@" + version)] = severity
     return results
 
 
+HIGH = "GHSA-wj6h-64fc-37mp"
+
+
+def installed(path, required):
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    packages = {
+        canonicalize_name(row["name"], validate=True) + "@" + row["version"]
+        for row in data if canonicalize_name(row["name"]) != "pip"
+    }
+    if not packages.issuperset(required):
+        raise ValueError("Installation differs from pinned requirements")
+    return packages
+
+
+def decision(ghsa, package, severity, production):
+    if severity == "critical":
+        return "Known risk" if not new_critical({ghsa: severity}, [package]) else "Block"
+    if severity == "high" and production:
+        if (ghsa, package) == (HIGH, "ecdsa@0.19.1"):
+            return "Known risk"
+        return "Block"
+    return "Review"
+
+
+def report(findings, prod, dev):
+    lines = [
+        f"Scanned {len(prod)} production packages and {len(dev - prod)} additional development versions.",
+        f"Matched {len({key[0] for key in findings})} distinct advisories.",
+        "",
+        "| Severity | Installed package | Scope | Advisory | Decision |",
+        "|---|---|---|---|---|",
+    ]
+    blocked = False
+    for level in ("critical", "high", "medium", "low"):
+        for (ghsa, package), severity in sorted(findings.items()):
+            if severity != level:
+                continue
+            scope = "Production" if package in prod else "Development"
+            result = decision(ghsa, package, severity, package in prod)
+            blocked |= result == "Block"
+            lines.append(f"| {level} | `{package}` | {scope} | [{ghsa}](https://github.com/advisories/{ghsa}) | {result} |")
+    return int(blocked), "\n".join(lines)
+
+
+def publish(message):
+    print(message)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf8") as out:
+            print("## Dependency advisories\n\n" + message, file=out)
+
+
+def main(prod_path, dev_path):
+    try:
+        prod = installed(prod_path, pins(("requirements.txt",)))
+        dev = installed(dev_path, pins())
+        findings = scan(prod | dev)
+        code, summary = report(findings, prod, dev)
+    except Exception as exc:
+        publish(f"**Scan incomplete** ({type(exc).__name__}). "
+                "Check inventories and GitHub API availability, then rerun.")
+        return 2
+    publish(summary)
+    return code
+
+
 if __name__ == "__main__":
-    packages = pins()
-    critical_only = "--critical" in sys.argv
-    findings = scan(packages, critical_only)
-    print(f"Checked {len(packages)} unique pins in both requirements files")
-    for level in (("critical",) if critical_only else ("critical", "high", "medium", "low")):
-        ids = sorted(k for k, v in findings.items() if v == level)
-        print(level, len(ids), *ids)
-    sys.exit(int(bool(new_critical(findings, packages))))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--production", required=True)
+    parser.add_argument("--development", required=True)
+    args = parser.parse_args()
+    sys.exit(main(args.production, args.development))

@@ -1,10 +1,16 @@
 name: Booking checks
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '0 3 * * 1'
+      timezone: 'Africa/Tripoli'
 permissions:
   contents: read
 jobs:
   pilot:
     strategy:
+      fail-fast: false
       matrix:
         python: ['3.12', '3.13']
     runs-on: ubuntu-latest
@@ -34,25 +40,38 @@ jobs:
         run: |
           python tests/check_release_files.py
           python tests/check_secrets.py
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - if: github.event_name != 'schedule'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - run: docker run --rm --network none -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile > /dev/null
-      - run: |
+      - if: github.event_name != 'schedule'
+        run: docker run --rm --network none -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile > /dev/null
+      - if: github.event_name != 'schedule'
+        run: |
           for script in deploy/*.sh; do bash -n "$script"; done
           bash tests/ec2_release.sh
-      - name: Verify clean production installation
+      - name: Verify clean installations and inventory dependencies
+        id: inventory
         run: |
-          python -m venv "$RUNNER_TEMP/production"
-          "$RUNNER_TEMP/production/bin/python" -m pip install -r requirements.txt
-          "$RUNNER_TEMP/production/bin/python" -m pip check
-      - run: python -m pip install -r requirements-dev.txt
-      - run: python -m pip check
-      - name: Check dependency advisories
-        if: matrix.python == '3.12'
+          for scope in production development; do
+            manifest=requirements.txt
+            if [[ "$scope" == development ]]; then manifest=requirements-dev.txt; fi
+            python -m venv "$RUNNER_TEMP/$scope"
+            interpreter="$RUNNER_TEMP/$scope/bin/python"
+            "$interpreter" -m pip install -r "$manifest"
+            "$interpreter" -m pip check
+            "$interpreter" -m pip list --format=json > "$RUNNER_TEMP/$scope.json"
+          done
+      - name: Flag incomplete inventory
+        if: failure() && steps.inventory.outcome != 'success'
+        run: echo '**Scan incomplete** — package inventory unavailable.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Check installed dependency advisories
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python tests/check_advisories.py --critical
-      - run: python tests/run.py
+        run: |
+          "$RUNNER_TEMP/development/bin/python" tests/check_advisories.py \
+            --production "$RUNNER_TEMP/production.json" --development "$RUNNER_TEMP/development.json"
+      - if: github.event_name != 'schedule'
+        run: '"$RUNNER_TEMP/development/bin/python" tests/run.py'
         env:
           TEST_DATABASE_URL: postgresql://postgres:isolated-ci@127.0.0.1:5432/pilot

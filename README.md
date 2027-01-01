@@ -1,5 +1,7 @@
 # Libyan Booking
 
+[Dependency alerts, release checks and remaining risks](DEPENDENCIES.md)
+
 [Launch on a fresh Ubuntu EC2 server](deploy/EC2.md) with `bash deploy/ec2.sh`.
 
 FastAPI, Jinja and PostgreSQL serve a separate public page and staff dashboard for each hotel, resort or wedding hall. Arabic is the default. The language switcher saves a preference and supports English. Property administrators supply their own translated descriptions, rules and payment instructions.
