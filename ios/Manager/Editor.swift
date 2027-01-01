@@ -48,6 +48,11 @@ struct Editor: View {
             .joined().replacingOccurrences(of: "٫", with: ".").replacingOccurrences(of: ",", with: ".")
     }
 
+    private var confirmationMessage: String {
+        let amount = cancelling ? original.paid : paid
+        return "\(item.name) · \(desk.label(item.status)) · \(amount) \(item.currency)"
+    }
+
     private var actionTitle: String {
         if cancelling { return desk.t("Cancel reservation", "إلغاء الحجز") }
         if item.status == "confirmed" && original.status == "pending" {
@@ -264,7 +269,7 @@ struct Editor: View {
             .confirmationDialog(actionTitle, isPresented: $confirm, titleVisibility: .visible) {
                 Button(actionTitle, role: cancelling ? .destructive : nil) { save() }
             } message: {
-                Text(item.name + " · " + desk.label(item.status) + " · " + (cancelling ? original.paid : paid) + " " + item.currency)
+                Text(verbatim: confirmationMessage)
             }
             .sheet(item: $review) { quote in
                 NavigationStack {
