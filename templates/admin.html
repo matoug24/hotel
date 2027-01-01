@@ -58,12 +58,13 @@
             <h4 class="mb-3 text-warning"><i class="bi bi-inbox-fill"></i> {{ tr("Temporary reservations", "الحجوزات المؤقتة") }}</h4>
             <div class="card shadow-sm">
                 <div class="card-body">
+                    {% if pending_overflow %}{% with list_name="pending" %}{% include "overflow.html" %}{% endwith %}{% endif %}
                     <table class="table table-hover mb-0" id="tableRequests">
                         <thead class="table-warning"><tr><th>{{ tr("Code", "الرمز") }}</th><th>{{ tr("Guest", "الضيف") }}</th><th>{{ tr("Check-In", "الوصول") }}</th><th>{{ tr("Check-Out", "المغادرة") }}</th><th>{{ tr("Room", "الغرفة") }}</th><th>{{ tr("Status", "الحالة") }}</th><th>{{ tr("Total", "الإجمالي") }}</th><th>{{ tr("Action", "الإجراء") }}</th></tr></thead>
                         <tbody>
                             {% for b in request_bookings %}
                             <tr>
-                                <td><small class="d-block text-danger">{{ deadline(b) }}</small><strong>{{ b.booking_code }}</strong></td>
+                                <td>{% include "pending_status.html" %}<strong>{{ b.booking_code }}</strong></td>
                                 <td>{{ b.guest_name }}</td>
                                 <td>{{ b.check_in.date() }}</td>
                                 <td>{{ b.check_out.date() }}</td>
@@ -146,6 +147,7 @@
             <h4 class="mb-3"><i class="bi bi-calendar-check"></i> {{ tr("Confirmed & Active Reservations", "الحجوزات المؤكدة والحالية") }}</h4>
             <div class="card shadow-sm">
                 <div class="card-body">
+                    {% if upcoming_overflow %}{% with list_name="upcoming" %}{% include "overflow.html" %}{% endwith %}{% endif %}
                     <table class="table table-hover mb-0" id="tableBookings">
                         <thead class="table-dark"><tr><th>{{ tr("Code", "الرمز") }}</th><th>{{ tr("Check-In", "الوصول") }}</th><th>{{ tr("Check-Out", "المغادرة") }}</th><th>{{ tr("Guest", "الضيف") }}</th><th>{{ tr("Room", "الغرفة") }}</th><th>{{ tr("Status", "الحالة") }}</th><th>{{ tr("Total", "الإجمالي") }}</th><th>{{ tr("Action", "الإجراء") }}</th></tr></thead>
                         <tbody>

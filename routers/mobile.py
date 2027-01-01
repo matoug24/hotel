@@ -249,10 +249,10 @@ def dashboard(
     policy = effective(db, site)
     notices = (
         db.query(Notice)
-        .filter(Notice.visible.is_(True), policy.allows("feed"))
+        .filter(Notice.visible.is_(True), Notice.kind.in_([k for k in LABELS if policy.allows("feed", k)]))
         .filter_by(site_config_id=site.id)
         .order_by(Notice.id.desc())
-        .limit(50)
+        .limit(51)
         .all()
     )
     balance = (
@@ -279,6 +279,7 @@ def dashboard(
         departures=active.filter(func.date(Booking.check_out) == today).count(),
         enabled=bool(session.device and configured() and policy.allows("ios")),
         bookings=[describe(b, user, session.locale) for b in page[:50]],
+        older_unread=len(notices) > 50 and notices[50].id > session.read_through,
         notices=[
             dict(
                 id=n.id,
@@ -287,8 +288,7 @@ def dashboard(
                 timestamp=int(n.created.timestamp()),
                 unread=n.id > session.read_through,
             )
-            for n in notices
-            if policy.allows("feed", n.kind)
+            for n in notices[:50]
         ],
     )
 

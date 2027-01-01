@@ -4,6 +4,8 @@ struct Overview: View {
     @EnvironmentObject var desk: Desk
     let registrationFailed: Bool
     let enable: () -> Void
+    @State private var confirmingRead = false
+    @State private var readThrough = 0
     @State private var confirmingLogout = false
 
     var body: some View {
@@ -30,7 +32,7 @@ struct Overview: View {
             .badge(desk.data?.pending ?? 0)
             NavigationStack { activity }
                 .tabItem { Label(desk.t("Alerts", "التنبيهات"), systemImage: "bell") }
-                .badge(desk.data?.notices.filter { $0.unread }.count ?? 0)
+                .badge(desk.data?.unreadLabel.map { Text(verbatim: $0) })
             NavigationStack { account }
                 .tabItem { Label(desk.t("Account", "الحساب"), systemImage: "person.crop.circle") }
         }
@@ -150,6 +152,11 @@ struct Overview: View {
     private var activity: some View {
         List {
             Section { notificationSettings }
+            if desk.data?.older_unread == true {
+                Text(desk.t("50+ unread alerts. Only the latest 50 are shown.",
+                            "أكثر من ٥٠ تنبيهاً غير مقروء. تظهر أحدث ٥٠ فقط."))
+                    .font(.footnote)
+            }
             Section(desk.t("Latest activity", "آخر التحديثات")) {
                 if desk.data?.notices.isEmpty != false {
                     Text(desk.t("No alerts yet", "لا توجد تنبيهات حالياً"))
@@ -169,7 +176,21 @@ struct Overview: View {
             }
         }.navigationTitle(desk.t("Alerts", "التنبيهات"))
         .toolbar {
-            Button(desk.t("Mark all read", "تحديد الكل كمقروء")) { Task { await desk.read() } }
+            Button(desk.t("Mark all read", "تحديد الكل كمقروء")) {
+                guard let latest = desk.data?.notices.first else { return }
+                readThrough = latest.id
+                confirmingRead = true
+            }.disabled(desk.data?.unreadLabel == nil)
+        }
+        .confirmationDialog(desk.t("Mark all alerts as read?", "تحديد كل التنبيهات كمقروءة؟"),
+                            isPresented: $confirmingRead, titleVisibility: .visible) {
+            Button(desk.t("Mark all read", "تحديد الكل كمقروء")) {
+                let id = readThrough
+                Task { await desk.read(through: id) }
+            }
+        } message: {
+            Text(desk.t("This includes older alerts outside this list. New alerts will stay unread.",
+                        "يشمل هذا التنبيهات الأقدم خارج القائمة. ستبقى التنبيهات الجديدة غير مقروءة."))
         }.refreshable { await desk.refresh() }
     }
 

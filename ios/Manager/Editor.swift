@@ -127,12 +127,23 @@ struct Editor: View {
         }
     }
 
+    private func actionLabel(_ state: String) -> String {
+        if state == "cancelled" && state != original.status { return desk.t("Cancel", "إلغاء") }
+        if state == "confirmed" && original.status == "pending" { return desk.t("Confirm", "تأكيد") }
+        return desk.label(state)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section(item.room) {
+                    Text(original.name).font(.headline)
+                    LabeledContent(desk.t("Current balance", "المتبقي حالياً"),
+                                   value: original.remaining + " " + item.currency)
                     if let times = original.local_times { Text(desk.t("Tripoli", "طرابلس") + " · " + times).font(.subheadline.monospacedDigit()) }
-                    LabeledContent(desk.t("Unit", "الوحدة"), value: item.unit)
+                    if !item.unit.isEmpty {
+                        LabeledContent(desk.t("Unit", "الوحدة"), value: item.unit)
+                    }
                     LabeledContent(desk.t("Guests", "الضيوف"), value: String(item.guests))
                     if let value = item.deadline {
                         LabeledContent(desk.t("Pay by · Tripoli", "مهلة الدفع · طرابلس")) {
@@ -151,6 +162,33 @@ struct Editor: View {
                             Link(desk.t("Review proof and respond in Safari", "عرض الإثبات والرد في سفاري"), destination: url)
                         }
                     }
+                }
+                Section(desk.t("Booking actions", "إجراءات الحجز")) {
+                    LabeledContent(desk.t("Current total", "الإجمالي الحالي"), value: original.total + " " + item.currency)
+                    if original.status == "pending" {
+                        LabeledContent(desk.t("Minimum payment", "الحد الأدنى للدفع"), value: original.required + " " + item.currency)
+                    }
+                    Picker(desk.t("Status", "الحالة"), selection: $item.status) {
+                        ForEach(item.options, id: \.self) { state in Text(actionLabel(state)).tag(state) }
+                    }.pickerStyle(.segmented)
+                    HStack {
+                        Text(desk.t("Total received", "إجمالي المقبوض"))
+                        TextField("0", text: $item.paid).disabled(cancelling).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        Text(item.currency)
+                    }
+                    if !cancelling {
+                        methodPicker($receiptMethod, refund: false)
+                    }
+                    if item.status == "checked_out" {
+                        TextField(desk.t("Reason if balance remains", "سبب المغادرة برصيد مستحق"), text: $reason)
+                    }
+                }.disabled(closed)
+                if cancelling && !closed && original.can_settle == true && (Double(original.paid) ?? 0) > 0 {
+                    settlement(original.paid)
+                }
+                if !closed {
+                    Button(actionTitle, role: cancelling ? .destructive : nil) { confirm = true }
+                        .disabled(busy || item.name.isEmpty)
                 }
                 Section(desk.t("Guest details", "بيانات الضيف")) {
                     TextField(desk.t("Name", "الاسم"), text: $item.name)
@@ -175,27 +213,6 @@ struct Editor: View {
                                     "سيتحقق الخادم من التوفر ويعيد حساب السعر للمواعيد الجديدة.")).font(.footnote)
                     }
                 }.disabled(closed || cancelling)
-                Section(desk.t("Payment", "الدفع")) {
-                    LabeledContent(desk.t("Current total", "الإجمالي الحالي"), value: original.total + " " + item.currency)
-                    LabeledContent(desk.t("Current balance", "المتبقي حالياً"), value: original.remaining + " " + item.currency)
-                    if original.status == "pending" {
-                        LabeledContent(desk.t("Minimum payment", "الحد الأدنى للدفع"), value: original.required + " " + item.currency)
-                    }
-                    Picker(desk.t("Status", "الحالة"), selection: $item.status) {
-                        ForEach(item.options, id: \.self) { state in Text(desk.label(state)).tag(state) }
-                    }
-                    HStack {
-                        Text(desk.t("Total received", "إجمالي المقبوض"))
-                        TextField("0", text: $item.paid).disabled(cancelling).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                        Text(item.currency)
-                    }
-                    if !cancelling {
-                        methodPicker($receiptMethod, refund: false)
-                    }
-                    if item.status == "checked_out" {
-                        TextField(desk.t("Reason if balance remains", "سبب المغادرة برصيد مستحق"), text: $reason)
-                    }
-                }.disabled(closed)
                 if let lines = original.payment_history, !lines.isEmpty {
                     Section(desk.t("Payment timeline · Tripoli", "سجل المدفوعات · طرابلس")) {
                         ForEach(lines) { line in entryView(line) }
@@ -219,9 +236,6 @@ struct Editor: View {
                             .disabled(busy || correctionID.isEmpty || correctionAmount.isEmpty || correctionReason.isEmpty)
                     }
                 }
-                if cancelling && !closed && original.can_settle == true && (Double(original.paid) ?? 0) > 0 {
-                    settlement(original.paid)
-                }
                 if let due = original.refund_due, original.can_settle == true {
                     Section(desk.t("Refunds", "الاسترداد")) {
                         LabeledContent(desk.t("Retained fee", "رسوم محتجزة"), value: original.retained_fee ?? "0")
@@ -238,10 +252,6 @@ struct Editor: View {
                         }
                     }
                 }
-                if !closed {
-                    Button(actionTitle, role: cancelling ? .destructive : nil) { confirm = true }
-                        .disabled(busy || item.name.isEmpty)
-                }
             }
             .environment(\.timeZone, TimeZone(identifier: "Africa/Tripoli")!)
             .environment(\.calendar, Calendar(identifier: .gregorian))
@@ -254,7 +264,7 @@ struct Editor: View {
             .confirmationDialog(actionTitle, isPresented: $confirm, titleVisibility: .visible) {
                 Button(actionTitle, role: cancelling ? .destructive : nil) { save() }
             } message: {
-                Text(item.name + " · " + desk.label(item.status) + " · " + paid + " " + item.currency)
+                Text(item.name + " · " + desk.label(item.status) + " · " + (cancelling ? original.paid : paid) + " " + item.currency)
             }
             .sheet(item: $review) { quote in
                 NavigationStack {

@@ -81,7 +81,7 @@
                         <tbody>
                             {% for b in request_bookings %}
                             <tr>
-                                <td><small class="d-block text-danger">{{ deadline(b) }}</small><strong>{{ b.guest_name }}</strong><br><small class="text-muted">{{ b.guest_phone }}</small></td>
+                                <td>{% include "pending_status.html" %}<strong>{{ b.guest_name }}</strong><br><small class="text-muted">{{ b.guest_phone }}</small></td>
                                 <td>{{ b.check_in.strftime('%Y-%m-%d') }}</td>
                                 <td><span class="badge {{ 'bg-warning text-dark' if b.check_in.hour < 12 else 'bg-dark' }}">{{ copy_for(b.room,'name') }}</span></td>
                                 <td>{{ copy_for(b.room,'name') }}</td>
@@ -101,6 +101,7 @@
              <div class="card shadow-sm">
                 <div class="card-body">
                     <h5 class="mb-3 text-success">{{ tr("Confirmed Events", "المناسبات المؤكدة") }}</h5>
+                    {% if upcoming_overflow %}{% with list_name="upcoming" %}{% include "overflow.html" %}{% endwith %}{% endif %}
                     <table class="table table-hover align-middle" id="tableBookings">
                         <thead class="table-light"><tr><th>{{ tr("Date", "التاريخ") }}</th><th>{{ tr("Session", "الفترة") }}</th><th>{{ tr("Guest", "الضيف") }}</th><th>{{ tr("Venue", "القاعة") }}</th><th>{{ tr("Status", "الحالة") }}</th><th>{{ tr("Total", "الإجمالي") }}</th><th>{{ tr("Action", "الإجراء") }}</th></tr></thead>
                         <tbody>

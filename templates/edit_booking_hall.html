@@ -5,7 +5,7 @@
         <h2>{{ tr("Edit Event #", "تعديل المناسبة رقم") }}{{ booking.booking_code }}</h2>
         <div>
             <a href="/{{ config.extension }}/admin/invoice/{{ booking.id }}" target="_blank" class="btn btn-info text-white me-2"><i class="bi bi-printer"></i> {{ tr("Invoice", "فاتورة") }}</a>
-            <a href="/{{ config.extension }}/admin" class="btn btn-secondary">{{ tr("Back", "رجوع") }}</a>
+            <a href="{{ back }}" class="btn btn-secondary">{{ tr("Back", "رجوع") }}</a>
         </div>
     </div>
     {% for service in booking.terms.get('services',[]) %}<p>{{ tr("Included extra","خدمة مشمولة") }} · {{ service[lang] }} · {{ service.price }} {{ config.currency }}</p>{% endfor %}{% if booking.status=='pending' %}<div class="alert alert-info">{{ tr("Minimum payment to confirm","الحد الأدنى لتأكيد الحجز") }} · {{ minimum_payment(booking.terms,booking.total_price,config.currency) }} {{ config.currency }} · {{ deadline(booking) }}</div>{% endif %}
@@ -15,7 +15,7 @@
     {% include "settlement.html" %}
     {% if booking.display_status in ('cancelled','expired') %}<p>{{ status_label(booking.closure_label) }}</p>{% else %}
     <div class="card shadow p-4">
-        <form action="/{{ config.extension }}/admin/edit_booking/{{ booking.id }}" method="post">{{ csrf_input(request) }}
+        <form method="post">{{ csrf_input(request) }}
         {% if booking %}<input type="hidden" name="version" value="{{ booking.version }}">
         {% if booking.status=="pending" %}<div class="alert alert-warning">{{ tr("Payment deadline", "مهلة الدفع بتوقيت طرابلس") }} <b>{{ deadline(booking) }}</b></div>{% endif %}
         <p>{{ booking.guests_count }} {{ tr("guests","ضيوف") }}</p>{% endif %}

@@ -1,0 +1,6 @@
+<small class="d-block text-danger">{{ tr("Pay by · Tripoli","مهلة الدفع · طرابلس") }} <bdi>{{ deadline(b) }}</bdi></small>
+{% if b.id in proof_ids %}
+{% if user.role == 'admin' %}<a href="/{{ config.extension }}/admin/desk?tab=requests&amp;state=open&amp;booking_id={{ b.id }}" class="badge text-bg-warning">{% else %}<span class="badge text-bg-warning">{% endif %}
+{{ tr("Proof awaiting review","إثبات دفع بانتظار المراجعة") }}
+{% if user.role == 'admin' %}</a>{% else %}</span>{% endif %}
+{% endif %}

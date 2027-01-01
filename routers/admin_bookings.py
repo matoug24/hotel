@@ -1,6 +1,7 @@
 import hashlib
 import json
 import uuid
+from urllib.parse import parse_qsl, urlencode, urlsplit
 from decimal import Decimal
 from typing import Optional
 
@@ -90,6 +91,28 @@ def new_booking_page(
     )
 
 
+def return_list(request, extension):
+    """Rebuild navigation from property-local list routes and known filter names."""
+    root = f"/{extension}/admin"
+    try:
+        url = urlsplit(request.query_params.get("back", ""))
+        fields = parse_qsl(url.query, max_num_fields=24)
+    except ValueError:
+        return root
+    paths = {
+        root: {"resume"},
+        root + "/history": {"scope", "q", "page"},
+        root + "/work": {"view", "day", "q", "page"},
+        root + "/desk": {"tab", "kind", "state", "sort", "request_page", "message_page",
+                         "booking_id", "start", "end"},
+    }
+    if url.scheme or url.netloc or url.path not in paths:
+        return root
+    query = urlencode([(k, v) for k, v in fields if k in paths[url.path] or k == "lang"])
+    tab = url.fragment if url.fragment in {"requests", "bookings", "active", "dashboard", "financials"} else ""
+    return url.path + ("?" + query if query else "") + ("#" + tab if tab else "")
+
+
 @router.get("/{extension}/admin/edit_booking/{booking_id}", response_class=HTMLResponse)
 def edit_booking_page(
     request: Request,
@@ -127,7 +150,7 @@ def edit_booking_page(
                 "config": config,
                 "user": context["user"],
                 "booking": booking,
-                "payment_history": timeline, "correction_choices": choices,
+                "back": return_list(request, extension), "payment_history": timeline, "correction_choices": choices,
                 "rooms": rooms,
                 "balance": booking.total_price - booking.deposit_amount,
                 "session_type": session_type,
@@ -153,7 +176,7 @@ def edit_booking_page(
             "config": config,
             "user": context["user"],
             "booking": booking,
-            "payment_history": timeline, "correction_choices": choices,
+            "back": return_list(request, extension), "payment_history": timeline, "correction_choices": choices,
             "rooms": rooms,
             "units": units,
             "balance": balance,
@@ -366,7 +389,7 @@ def edit_booking_save(
                 ),
             ),
         )
-    return RedirectResponse(f"/{extension}/admin", 303)
+    return RedirectResponse(return_list(request, extension), 303)
 
 
 def save_changes(

@@ -65,6 +65,13 @@ struct Snapshot: Decodable {
     let more, enabled: Bool
     let bookings: [Reservation]
     let notices: [ActivityItem]
+    let older_unread: Bool?
+
+    var unreadLabel: String? {
+        if older_unread == true { return "50+" }
+        let count = notices.filter { $0.unread }.count
+        return count > 0 ? String(count) : nil
+    }
 }
 
 private enum Keychain {
@@ -238,8 +245,7 @@ final class Desk: ObservableObject {
         return nil
     }
 
-    func read() async {
-        guard let id = data?.notices.first?.id else { return }
+    func read(through id: Int) async {
         do {
             let _: [String: Bool] = try await call("read/\(id)", json: Data("{}".utf8))
             await refresh()

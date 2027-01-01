@@ -1,0 +1,4 @@
+<div class="alert alert-info d-flex flex-wrap gap-2 align-items-center">
+<span>{{ tr("Showing the first 500","عرض أول 500 حجز") }}</span>
+<a class="alert-link" href="/{{ config.extension }}/admin/history?scope={{ list_name }}">{{ tr("View all pending requests","عرض جميع الطلبات المؤقتة") if list_name=="pending" else tr("View all upcoming bookings","عرض جميع الحجوزات القادمة") }}</a>
+</div>

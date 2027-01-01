@@ -26,6 +26,9 @@
     <a class="btn btn-sm btn-primary" href="/{{ config.extension }}/admin/work">{{ tr("Daily work","مهام اليوم") }}</a>
     <form class="d-flex" action="/{{ config.extension }}/admin/history"><input class="form-control form-control-sm" name="q" aria-label="{{ tr('Find reservation','بحث عن حجز') }}" placeholder="{{ tr('Name, phone or code','الاسم أو الهاتف أو الرمز') }}"><button class="btn btn-sm btn-outline-primary">{{ tr('Find','بحث') }}</button></form>
     {% include "install.html" %}</div>{% endif %}
+    {% if config and request.url.path in ['/' ~ config.extension ~ '/admin', '/' ~ config.extension ~ '/admin/desk', '/' ~ config.extension ~ '/admin/work'] %}
+    <script defer src="/static/list-return.js" data-root="/{{ config.extension }}/admin"></script>
+    {% endif %}
     {% block content %}{% endblock %}
     
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>

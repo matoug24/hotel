@@ -24,6 +24,28 @@ from notification_policy import effective
 router = APIRouter()
 
 
+def queue(base, kind, hall, now):
+    b = models.Booking
+    if kind == "pending":
+        return base.filter(b.status == "pending", b.hold_until > now).order_by(b.hold_until, b.id)
+    if kind == "upcoming":
+        states = ["confirmed"] if hall else ["confirmed", "checked_in"]
+        return base.filter(b.check_in >= now.date(), b.status.in_(states)).order_by(b.check_in, b.id)
+    if kind != "all":
+        raise HTTPException(400, "Invalid reservation list")
+    return base.order_by(b.id.desc())
+
+
+def open_proofs(db, site_id, rows):
+    if not rows:
+        return set()
+    action = models.GuestAction
+    return {row[0] for row in db.query(action.booking_id).join(models.Booking).filter(
+        models.Booking.site_config_id == site_id, action.booking_id.in_([b.id for b in rows]),
+        action.kind == "proof", action.result == "open"
+    )}
+
+
 @router.get("/{extension}/admin", response_class=HTMLResponse)
 def hotel_admin(
     request: Request,
@@ -58,29 +80,22 @@ def hotel_admin(
     today = get_current_time().date()
     base_q = db.query(models.Booking).filter(models.Booking.site_config_id == config.id)
 
-    # --- BRANCH LOGIC: HALL vs HOTEL ---
-    if config.site_type == "hall":
-        # HALL SPECIFIC DATA
+    hall = config.site_type == "hall"
+    now = get_current_time()
+    upcoming = queue(base_q, "upcoming", hall, now).limit(501).all()
+    pending = queue(base_q, "pending", hall, now)
+    requests_q = pending.all() if hall else pending.limit(500).all()
+    pending_count = len(requests_q) if hall else pending.count()
+    lists = dict(
+        upcoming_bookings=upcoming[:500], upcoming_overflow=len(upcoming) > 500,
+        request_bookings=requests_q, pending_overflow=not hall and pending_count > 500,
+        new_requests_count=pending_count, proof_ids=open_proofs(db, config.id, requests_q),
+    )
+    if hall:
         events_today = base_q.filter(
             func.date(models.Booking.check_in) == today,
             models.Booking.status == "confirmed",
         ).all()
-
-        upcoming = (
-            base_q.filter(
-                func.date(models.Booking.check_in) >= today,
-                models.Booking.status.in_(["confirmed"]),
-            )
-            .order_by(models.Booking.check_in.asc())
-            .limit(500)
-            .all()
-        )
-
-        requests_q = (
-            base_q.filter(models.Booking.status == "pending", models.Booking.hold_until > get_current_time())
-            .order_by(models.Booking.created_at.desc())
-            .all()
-        )
 
         # Financials (Simple Monthly)
         start_month = today.replace(day=1)
@@ -110,9 +125,7 @@ def hotel_admin(
                 "rooms": rooms,
                 "hero_images": config.images,
                 "events_today": events_today,
-                "upcoming_bookings": upcoming,
-                "request_bookings": requests_q,
-                "new_requests_count": len(requests_q),
+                **lists,
                 "month_start": start_month,
                 "month_end": (start_month + timedelta(days=32)).replace(day=1)
                 - timedelta(days=1),
@@ -161,24 +174,6 @@ def hotel_admin(
         func.date(models.Booking.check_out) == tomorrow,
         models.Booking.status.in_(["confirmed", "checked_in", "checked_out"]),
     ).all()
-    pending_count = base_q.filter(models.Booking.status == "pending", models.Booking.hold_until > get_current_time()).count()
-
-    upcoming = (
-        base_q.filter(
-            func.date(models.Booking.check_in) >= today,
-            models.Booking.status.in_(["confirmed", "checked_in"]),
-        )
-        .order_by(models.Booking.check_in.asc())
-        .limit(500)
-        .all()
-    )
-
-    requests_q = (
-        base_q.filter(models.Booking.status == "pending", models.Booking.hold_until > get_current_time())
-        .order_by(models.Booking.created_at.desc())
-        .limit(500)
-        .all()
-    )
     active_bookings = (
         base_q.filter(models.Booking.status == "checked_in")
         .order_by(models.Booking.check_out.asc())
@@ -286,10 +281,8 @@ def hotel_admin(
             "checkouts_today_list": checkouts_today,
             "checkins_tomorrow_list": checkins_tmrw,
             "checkouts_tomorrow_list": checkouts_tmrw,
-            "upcoming_bookings": upcoming,
-            "request_bookings": requests_q,
+            **lists,
             "active_bookings": active_bookings,
-            "new_requests_count": pending_count,
             "financials": {
                 "outstanding_balance": money(outstanding_bal, config.currency),
                 "outstanding_rows": outstanding_q,
@@ -396,6 +389,7 @@ def history(
     request: Request,
     extension: str,
     q: str = "",
+    scope: str = "all",
     page: int = 1,
     context: dict = Depends(verify_hotel_admin),
     db: Session = Depends(get_db),
@@ -416,13 +410,16 @@ def history(
             | models.Booking.guest_name.icontains(q, autoescape=True)
             | models.Booking.guest_phone.contains(q, autoescape=True)
         )
-    bookings = (
-        query.order_by(models.Booking.id.desc()).offset((page - 1) * 50).limit(51).all()
-    )
+    query = queue(query, scope, config.site_type == "hall", get_current_time())
+    bookings = query.offset((page - 1) * 50).limit(51).all()
+    if page > 1 and not bookings:
+        page = max(1, (query.order_by(None).count() + 49) // 50)
+        bookings = query.offset((page - 1) * 50).limit(51).all()
     return templates.TemplateResponse(
         request=request,
         name="history.html",
-        context={"config": config, "bookings": bookings, "q": q, "page": page},
+        context=dict(config=config, bookings=bookings, q=q, page=page, scope=scope,
+                     proof_ids=open_proofs(db, config.id, bookings) if scope == "pending" else set()),
     )
 
 

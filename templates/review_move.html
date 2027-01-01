@@ -17,7 +17,7 @@
     {% if preview.excess|float>0 %}{% with excess=preview.excess %}{% include "settlement_fields.html" %}{% endwith %}{% endif %}
     <input type="hidden" name="review_token" value="{{ preview.token }}">
     <button class="btn btn-primary">{{ tr("Override limits and save","تجاوز الحدود والحفظ") if preview.length or preview.capacity else tr("Accept and save","موافقة وحفظ") }}</button>
-    <a class="btn btn-secondary" href="/{{ config.extension }}/admin/edit_booking/{{ preview.booking }}">{{ tr("Back","رجوع") }}</a>
+    <a class="btn btn-secondary" href="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">{{ tr("Back","رجوع") }}</a>
   </form>
 </section>
 {% endblock %}
