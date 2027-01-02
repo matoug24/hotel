@@ -17,6 +17,17 @@ from test_pilot import post, day
 from test_release import login, client
 
 
+def payment_fixture(admin, url, name):
+    if os.environ.get("PAYMENT_FIXTURES") == "yes":
+        from pathlib import Path
+        target = Path(".review-tools/payment-fixtures")
+        target.mkdir(parents=True, exist_ok=True)
+        for lang in ("ar", "en"):
+            response = admin.get(url + ("&" if "?" in url else "?") + "lang=" + lang)
+            assert response.status_code == 200
+            (target / f"{name}-{lang}.html").write_text(response.text, encoding="utf8")
+
+
 def token(response, key):
     assert response.status_code == 409, response.text[:250]
     return re.search(f'name="{key}" value="([^"]+)"', response.text)[1]
@@ -120,14 +131,77 @@ class Safeguards(unittest.TestCase):
         self.db.refresh(b)
         return response
 
+    def test_web_payment_recovery(self):
+        import finance
+        from concurrent.futures import ThreadPoolExecutor
+
+        b = self.reserve(212)
+        path = f"/azure/admin/edit_booking/{b.id}"
+        data = dict(version=b.version, guest_name=b.guest_name, status="confirmed", deposit=0,
+                    check_in=day(212), check_out=day(213), payment_amount="40",
+                    payment_method="cash", transaction_key=uuid4().hex)
+
+        def check(fields):
+            return self.admin.post(path + "/check", headers={"Accept": "application/json"},
+                data={**fields, "csrf_token": self.admin.cookies["csrf_token"]}).json()
+
+        self.assertEqual(check(data)["state"], "missing")
+        for invalid, code in [({"payment_method": ""}, 400), ({"payment_amount": "110"}, 400),
+                              ({"payment_amount": "0.1234"}, 400), ({"check_out": day(214)}, 409)]:
+            self.assertEqual(post(self.admin, path, **{**data, **invalid}).status_code, code)
+        self.assertEqual(post(self.staff, path, **data).status_code, 403)
+        with ThreadPoolExecutor(2) as pool:
+            attempts = list(pool.map(lambda _: post(self.admin, path, **data), range(2)))
+        self.assertEqual([x.status_code for x in attempts], [303, 303])
+        saved = check(data)
+        self.assertEqual(saved, {"state": "saved", "url": attempts[0].headers["location"]})
+        self.assertEqual(check({**data, "payment_amount": "41"})["state"], "conflict")
+        stale = {**data, "transaction_key": uuid4().hex}
+        self.assertEqual(post(self.admin, path, **stale).status_code, 409)
+        self.assertEqual(Decimal(check(stale)["balance"]), 60)
+        self.assertIn("data-recorded", self.admin.get(saved["url"]).text)
+        payment_fixture(self.admin, saved["url"], "hotel")
+        self.db.refresh(b)
+        original = self.db.query(m.Payment).filter_by(booking_id=b.id).one()
+
+        def record(**fields):
+            args = dict(guest_name=b.guest_name, version=b.version, status=b.status,
+                        transaction_key=uuid4().hex, **fields)
+            self.assertEqual(post(self.admin, path, **args).status_code, 303)
+            self.assertEqual(check(args)["state"], "saved")
+            self.assertEqual(post(self.admin, path, **args).status_code, 303)
+            self.db.refresh(b)
+
+        record(correction_id=original.id, correction_amount=10, correction_reason="Duplicate amount")
+        self.assertEqual(b.deposit_amount, 30)
+        self.assertIn("Duplicate amount", self.c.get(self.receipt).text)
+        self.assertEqual(self.change(b, status="cancelled", refundable=30).status_code, 303)
+        payment_fixture(self.admin, path, "hotel-refund")
+        self.assertEqual(self.change(b, refund_payment=15, payment_method="").status_code, 400)
+        record(refund_payment=15, payment_method="bank")
+        self.assertEqual(b.refund_due, 15)
+        record(refund_payment=5, payment_method="cash")
+        self.assertEqual(b.refund_due, 10)
+        entries = self.db.query(m.Payment).filter_by(booking_id=b.id).all()
+        self.assertEqual(len(entries), 4)
+        report = finance.breakdown(entries, self.site.currency)
+        self.assertEqual((report["received"], report["corrections"], report["refunds"], report["net"]),
+                         (40, 10, 20, 10))
+        self.assertEqual(finance.discrepancies(self.db, self.site, [b], entries), [])
+
     def test_retry_staff_and_parallel_hall(self):
         from concurrent.futures import ThreadPoolExecutor
 
         data = dict(**self.fields(151), submission=uuid4().hex, status="confirmed", deposit="75")
         path = "/azure/admin/new_booking"
+        self.assertEqual(post(self.admin, path, payment_method="", **data).status_code, 400)
         with ThreadPoolExecutor(2) as pool:
             codes = list(pool.map(lambda _: post(self.admin, path, **data).status_code, range(2)))
         self.assertEqual(codes, [303, 303])
+        recovery = self.admin.post(path + "/check", headers={"Accept": "application/json"},
+            data={**data, "payment_method": "cash", "csrf_token": self.admin.cookies["csrf_token"]}).json()
+        self.assertEqual(recovery["state"], "saved")
+        self.assertIn("data-recorded", self.admin.get(recovery["url"]).text)
         b = self.db.query(m.Booking).filter_by(guest_name=data["guest_name"]).one()
         self.assertEqual(self.db.query(m.Payment).filter_by(booking_id=b.id).one().amount, 75)
         self.assertEqual(post(self.admin, path, **{**data, "deposit": "65"}).status_code, 409)
@@ -249,7 +323,10 @@ class Safeguards(unittest.TestCase):
             "Company pays later", self.admin.get("/azure/admin/desk?tab=sales").text
         )
         self.assertEqual(self.change(b, self.staff, deposit=100).status_code, 403)
-        self.assertEqual(self.change(b, deposit=60).status_code, 303)
+        payment_fixture(self.admin, f"/azure/admin/edit_booking/{b.id}", "debt")
+        self.assertEqual(self.change(b, payment_amount=35, payment_method="cash",
+                                     transaction_key=uuid4().hex).status_code, 303)
+        self.assertEqual(b.deposit_amount, 60)
         self.assertEqual(self.change(b, deposit=100).status_code, 303)
         self.assertEqual(b.status, "checked_out")
         self.assertNotIn(

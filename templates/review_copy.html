@@ -1,0 +1,13 @@
+{% if user.role=='admin' and request.query_params.get('review') %}
+{% for a in booking.actions if a.id|string==request.query_params.get('review') and a.kind=='change' and a.result=='open' %}
+<div class="alert alert-info">
+<strong>{{ tr('Guest request','طلب الضيف') }}</strong>
+<p dir="auto">{{ a.text }}</p>
+{% if a.requested %}
+<button type="button" class="btn btn-outline-primary" data-copy-request data-arrival="{{ a.requested.arrival }}" data-departure="{{ a.requested.departure }}" data-session="{{ a.requested.session }}">{{ tr('Copy requested dates or session','نسخ التواريخ أو الفترة المطلوبة') }}</button>
+<p role="status" data-copy-status></p>
+<script defer src="/static/review-copy.js"></script>
+{% endif %}
+</div>
+{% endfor %}
+{% endif %}

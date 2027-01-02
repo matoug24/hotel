@@ -42,6 +42,23 @@ def admin(auth=Depends(verify_hotel_admin)):
     return auth
 
 
+def review_stamp(rows):
+    """Include every affected booking, even when only one group row is displayed."""
+    return ",".join(f"{a.id}:{b.id}:{b.version}:{b.display_status}" for a, b in rows)
+
+
+def record_decision(action, decision_id):
+    original = action.original
+    if not isinstance(original, dict):
+        original = {"selection": original}
+    action.original = {**original, "decision_id": decision_id}
+
+
+def check_review(rows, stamp, decision_id):
+    if not re.fullmatch("[a-f0-9]{32}", decision_id) or stamp != review_stamp(rows):
+        raise HTTPException(409, "Refresh this request before deciding")
+
+
 def go(site, tab="requests"):
     return RedirectResponse(f"/{site.extension}/admin/desk?tab={tab}&saved=1", 303)
 
@@ -105,6 +122,7 @@ def desk(
     tab: str = "requests",
     message_page: int = 1,
     request_page: int = 1,
+    review_id: int | None = None,
     booking_id: int | None = None,
     start: date | None = None,
     end: date | None = None,
@@ -222,7 +240,11 @@ def desk(
         )
         page = max(1, min(100000, request_page))
         A = m.GuestAction
+        ctx["review_stamp"] = review_stamp
+        ctx["new_decision"] = lambda: secrets.token_hex(16)
         query = action_rows(db, site)
+        if review_id:
+            query = query.filter(A.id == review_id)
         if booking_id:
             query = query.filter(m.Booking.id == booking_id)
         if state:
@@ -231,7 +253,7 @@ def desk(
             query = query.filter(
                 A.kind != "proof" if kind == "changes" else A.kind == kind
             )
-        if not booking_id:
+        if not booking_id and not review_id:
             batch_heads = (
                 db.query(func.min(A.id)).filter(A.batch.is_not(None)).group_by(A.batch)
             )
@@ -895,6 +917,8 @@ def action_rows(db, site):
 def group_review(
     extension: str,
     batch: str,
+    stamp: str = Form(""),
+    decision_id: str = Form("", max_length=32),
     result: str = Form(...),
     booking_ids: list[int] = Form([]),
     portions: list[str] = Form([]),
@@ -915,8 +939,10 @@ def group_review(
     )
     if len(rows) < 2 or any(a.result != "open" for a, b in rows):
         raise HTTPException(409, "Group proof unavailable")
+    check_review(rows, stamp, decision_id)
     ensure(result in ("accepted", "declined"))
     if result == "accepted":
+        ensure(bool(payment_method))
         ensure(booking_ids == [b.id for a, b in rows] and len(rows) == len(portions))
         ensure(
             all(
@@ -952,6 +978,7 @@ def group_review(
         action.result = result
         action.reviewer = auth["user"].username
         action.explanation = explanation.strip()
+        record_decision(action, decision_id)
         action.resolved_version = b.version
         notifications.record(db.connection(), b, "resolved")
         log_activity(
@@ -994,14 +1021,18 @@ def proof(extension: str, aid: int, auth=Depends(admin), db: Session = Depends(g
 def review(
     extension: str,
     aid: int,
+    stamp: str = Form(""),
+    decision_id: str = Form("", max_length=32),
     result: str = Form(...),
     explanation: str = Form("", max_length=500),
     payment_id: int | None = Form(None),
+    text_confirmed: bool = Form(False),
     auth=Depends(admin),
     db: Session = Depends(get_db),
 ):
     site = auth["config"]
     item, b = action_for(db, aid, site)
+    check_review([(item, b)], stamp, decision_id)
     if item.batch or item.result != "open":
         raise HTTPException(409, "Invalid request")
     ensure(result in ("accepted", "declined"))
@@ -1012,12 +1043,14 @@ def review(
             b.terms = {**b.terms, "closure": "guest_cancelled"}
             db.flush()
         if item.kind == "change" and (
-            not item.original
-            or item.original == b.selection()
+            not item.previous_selection
+            or item.previous_selection == b.selection()
+            or (item.requested and not item.matches_request(b))
+            or (not item.requested and not text_confirmed)
             or b.display_status not in ("pending", "confirmed", "checked_in")
         ):
             raise HTTPException(
-                409, "Apply the booking change first. نفّذ تعديل الحجز أولاً"
+                409, "Apply and verify the requested change first. نفّذ التعديل المطلوب وتحقق منه أولاً"
             )
         if item.kind == "proof":
             matches = available_payments(db, site.id, [b.id]).filter(
@@ -1037,6 +1070,7 @@ def review(
     elif not explanation.strip():
         raise HTTPException(400, "Explain the decision to the guest. وضّح السبب للضيف")
     item.explanation = explanation.strip()
+    record_decision(item, decision_id)
     item.resolved_version = b.version
     item.result = result
     item.reviewer = auth["user"].username

@@ -1,11 +1,13 @@
 """Guest verification and private booking follow-up."""
 
+import hashlib
 import hmac
+import json
 import io
 import os
 import re
 import secrets
-from datetime import timedelta
+from datetime import date, timedelta
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -251,6 +253,34 @@ def proof_image(upload):
         raise HTTPException(400, "Cannot read this image. Choose a new photo or screenshot.")
 
 
+def request_text(config, details, arrival, departure, session):
+    """Build the staff and guest copy without changing the actual reservation."""
+    hall = config.site_type == "hall"
+    if (hall and departure) or (not hall and (session or bool(arrival) != bool(departure))):
+        raise HTTPException(400, "Check the requested dates")
+    lines = []
+    if arrival:
+        try:
+            start = date.fromisoformat(arrival)
+            end = date.fromisoformat(departure) if departure else start
+        except ValueError:
+            raise HTTPException(400, "Check the requested dates")
+        day_use = config.site_type == "resort" and config.options.get("day_use")
+        if start < get_current_time().date() or end < start or (not hall and end == start and not day_use):
+            raise HTTPException(400, "Check the requested dates")
+        lines.append(start.isoformat() if hall else f"{start} → {end}")
+    if session:
+        room = next((r for r in config.rooms if r.is_active and r.session_type == session), None)
+        if not room:
+            raise HTTPException(400, "Check the requested session")
+        lines.append(room.name)
+    if details.strip():
+        lines.append(details.strip())
+    if not lines:
+        raise HTTPException(400, "Enter a requested change")
+    return " · ".join(lines)
+
+
 @router.post("/{extension}/receipt/{receipt_id}/request")
 @limiter.limit("10/hour")
 def submit(
@@ -263,6 +293,12 @@ def submit(
     details: str = Form("", max_length=1000),
     proof: UploadFile | None = File(None),
     upload_id: str = Form("", max_length=32),
+    submission: str = Form("", max_length=32),
+    revision: int | None = Form(None),
+    arrival: str = Form("", max_length=10),
+    departure: str = Form("", max_length=10),
+    session: str = Form("", max_length=100),
+    reviewed: bool = Form(False),
     db: Session = Depends(get_db),
 ):
     from routers.public import receipt_rows
@@ -340,17 +376,50 @@ def submit(
         return RedirectResponse(
             f"{request.state.public_path}/receipt/{receipt_id}", 303
         )
+    if kind in {"change", "cancel"} and submission:
+        if not re.fullmatch("[0-9a-f]{32}", submission):
+            raise HTTPException(400, "Invalid request")
+        payload = hashlib.sha256(json.dumps([
+            kind, booking_id, revision, arrival, departure, session, details.strip(), reviewed
+        ]).encode()).hexdigest()
+        for row in allowed:
+            for action in row.actions:
+                original = action.original
+                if isinstance(original, dict) and original.get("submission") == submission:
+                    if row.id != booking_id or original.get("payload") != payload:
+                        raise HTTPException(409, "Request changed")
+                    return RedirectResponse(f"{request.state.public_path}/receipt/{receipt_id}?sent=1", 303)
+        if revision != b.version:
+            raise HTTPException(409, "Review the latest reservation")
+        marker = {"submission": submission, "payload": payload, "selection": b.selection()}
     if b.status not in {"pending", "confirmed"} or (
         b.status == "pending" and b.hold_until <= get_current_time()
     ):
         raise HTTPException(409, "This reservation is closed")
-    if kind not in {"proof", "cancel", "change"} or (
-        kind == "change" and not details.strip()
-    ):
+    if kind == "change":
+        details = request_text(config, details, arrival, departure, session)
+    elif kind == "cancel":
+        if not reviewed:
+            raise HTTPException(400, "Review the cancellation request")
+    elif kind != "proof":
         raise HTTPException(400, "Invalid request")
+    if kind in {"change", "cancel"}:
+        marker.update(selection=b.selection(), room_name=b.room.name,
+                      unit=b.assigned_unit.label if b.assigned_unit else "")
+        if kind == "change" and (arrival or session):
+            selected = next((r for r in config.rooms if r.is_active and r.session_type == session), None) if session else None
+            marker["requested"] = {
+                "arrival": date.fromisoformat(arrival).isoformat() if arrival else "",
+                "departure": date.fromisoformat(departure).isoformat() if departure else "",
+                "session": session,
+                "session_name": selected.name if selected else "",
+                "session_id": selected.id if selected else None,
+            }
+    conflicts = ("proof",) if kind == "proof" else ("cancel", "change")
     if (
         db.query(models.GuestAction.id)
-        .filter_by(booking_id=b.id, kind=kind, result="open")
+        .filter_by(booking_id=b.id, result="open")
+        .filter(models.GuestAction.kind.in_(conflicts))
         .first()
     ):
         raise HTTPException(409, "Invalid request")

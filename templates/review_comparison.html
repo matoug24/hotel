@@ -1,0 +1,34 @@
+{% if a.kind in ('change','cancel') %}
+{% set old=a.previous_selection %}
+<div class="row g-2 mb-2">
+  <div class="col-md"><strong>{{ tr('When requested','عند تقديم الطلب') }}</strong>
+  {% if old %}
+    {% if a.original is mapping %}<div>{{ a.original.room_name }} {{ a.original.unit }}</div>{% endif %}
+    <bdi>{{ old[0][:16]|replace('T',' ') }} – {{ old[1][:16]|replace('T',' ') }}</bdi>
+  {% else %}{{ tr('See guest message','راجع رسالة الضيف') }}{% endif %}
+  </div>
+  {% if a.kind=='change' %}
+  <div class="col-md"><strong>{{ tr('Guest requested','طلب الضيف') }}</strong>
+  {% if a.requested %}
+    <div>{{ a.requested.session_name }}</div>
+    <bdi>{{ a.requested.arrival }}{% if a.requested.departure %} – {{ a.requested.departure }}{% endif %}</bdi>
+  {% else %}{{ tr('See guest message','راجع رسالة الضيف') }}{% endif %}
+  </div>
+  {% endif %}
+  <div class="col-md"><strong>{{ tr('Current reservation','الحجز الحالي') }}</strong>
+  <div>{{ copy_for(b.room,'name') }} {{ b.assigned_unit.label if b.assigned_unit else '' }}</div>
+  <bdi>{{ b.check_in.strftime('%Y-%m-%d %H:%M') }} – {{ b.check_out.strftime('%Y-%m-%d %H:%M') }}</bdi></div>
+</div>
+{% if a.kind=='change' and a.result=='open' and a.requested %}
+<p class="fw-bold">{{ tr('Requested fields match','الحقول المطلوبة متطابقة') if a.matches_request(b) else tr('The saved booking does not match. Apply the requested change and refresh before accepting.','الحجز المحفوظ لا يطابق الطلب. نفّذ التعديل المطلوب وحدّث الطلب قبل القبول.') }}</p>
+{% elif a.kind=='cancel' %}
+{% if b.display_status!='cancelled' and a.result=='open' %}<p>{{ tr('Cancel the reservation first, then refresh this request.','ألغِ الحجز أولاً ثم حدّث الطلب.') }}</p>{% endif %}
+<div class="d-flex gap-3 flex-wrap mb-2">
+{% for title,amount in [(tr('Received before refunds','المقبوض قبل الاسترداد'),b.net_received+b.refund_paid),(tr('Retained fee','الرسوم المحتجزة'),b.retained_fee),(tr('Refunded','المسترد'),b.refund_paid),(tr('Refund due','المتبقي للاسترداد'),b.refund_due)] %}
+<span>{{ title }} · <bdi>{{ amount }} {{ config.currency }}</bdi></span>
+{% endfor %}
+</div>
+{% if b.display_status=='cancelled' and b.refund_due>0 %}<p class="alert alert-warning">{{ tr('Cancelled · refund still owed','تم الإلغاء · لا يزال مبلغ مستحق للضيف') }}</p>{% endif %}
+{% endif %}
+{% endif %}
+<p hidden data-current>{{ status_label(b.display_status) }} · {{ copy_for(b.room,'name') }} {{ b.assigned_unit.label if b.assigned_unit else '' }} · <bdi>{{ b.check_in }} – {{ b.check_out }}</bdi> · {{ tr("Paid / total","المدفوع / الإجمالي") }} <bdi>{{ b.deposit_amount }} / {{ b.total_price }} {{ config.currency }}</bdi> · {{ tr('Refund due','المتبقي للاسترداد') }} {{ b.refund_due }}</p>

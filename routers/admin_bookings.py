@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 import booking_quotes
@@ -133,6 +133,17 @@ def edit_booking_page(
         raise HTTPException(404)
 
     timeline = finance.timeline(db, booking)
+    remaining = {e["id"]: Decimal(e["amount"]) for e in timeline if e["kind"] == "received"}
+    for entry in timeline:
+        if entry["original"] in remaining:
+            remaining[entry["original"]] += Decimal(entry["amount"])
+    receipt_key = request.query_params.get("recorded")
+    saved = (booking.terms or {}).get("web_entries", {}).get(receipt_key)
+    if receipt_key and booking.request_key == f"staff:{config.id}:{context['user'].id}:{receipt_key}" and timeline and "initial_balance" in booking.terms:
+        saved = {"entry": timeline[-1]["id"], "balance": booking.terms["initial_balance"], "refund_due": "0"}
+    confirmation = next((e for e in timeline if saved and e["id"] == saved["entry"]), None)
+    payment_ui = dict(remaining_by_id=remaining, payment_key=lambda: uuid.uuid4().hex, confirmed_entry=confirmation,
+                      saved_balances=saved, step="0.001" if config.currency == "LYD" else "0.01")
     choices = correction_choices(db, booking) if context["user"].role == "admin" else {}
     if config.site_type == "hall":
         rooms = (
@@ -150,7 +161,7 @@ def edit_booking_page(
                 "config": config,
                 "user": context["user"],
                 "booking": booking,
-                "back": return_list(request, extension), "payment_history": timeline, "correction_choices": choices,
+                **payment_ui, "back": return_list(request, extension), "payment_history": timeline, "correction_choices": choices,
                 "rooms": rooms,
                 "balance": booking.total_price - booking.deposit_amount,
                 "session_type": session_type,
@@ -176,7 +187,7 @@ def edit_booking_page(
             "config": config,
             "user": context["user"],
             "booking": booking,
-            "back": return_list(request, extension), "payment_history": timeline, "correction_choices": choices,
+            **payment_ui, "back": return_list(request, extension), "payment_history": timeline, "correction_choices": choices,
             "rooms": rooms,
             "units": units,
             "balance": balance,
@@ -217,8 +228,10 @@ def reservation_details(
     return room, start, end
 
 
+@router.post("/{extension}/admin/new_booking/check", name="check_initial")
 @router.post("/{extension}/admin/new_booking")
 def new_booking_save(
+    request: Request,
     extension: str,
     submission: str = Form(..., pattern="^[a-f0-9]{32}$"),
     guests_count: int = Form(..., ge=1, le=10000),
@@ -254,8 +267,14 @@ def new_booking_save(
     ).first()
     if existing:
         if existing.terms.get("submission") != fingerprint:
+            if request.headers.get("accept") == "application/json":
+                return JSONResponse({"state": "conflict", "url": f"/{extension}/admin/edit_booking/{existing.id}"}, 409)
             raise HTTPException(409, "This form was already saved. Open a new booking. تم حفظ النموذج مسبقاً")
+        if deposit and request.headers.get("accept") == "application/json":
+            return transaction_response(request, extension, existing.id, submission)
         return RedirectResponse(f"/{extension}/admin/edit_booking/{existing.id}", 303)
+    if request.scope["route"].name == "check_initial":
+        return JSONResponse({"state": "missing"})
     room, start, end = reservation_details(
         db, config, room_id, check_in, check_out, booking_date, session_type
     )
@@ -266,6 +285,8 @@ def new_booking_save(
     unit_id = allocation(db, config, room, start, end, room_unit_id)
     price = calculate_price(db, config.id, room.id, start, end, 1)
     validate_payment(context, status, deposit, price)
+    if deposit and not payment_method:
+        raise HTTPException(400, "Choose a payment method")
     expiry = hold_deadline(config, start)
     if status == "pending" and expiry <= get_current_time():
         raise HTTPException(
@@ -292,6 +313,7 @@ def new_booking_save(
     booking.request_key = key
     booking.terms = {
         "submission": fingerprint,
+        **({"initial_balance": str(price - deposit)} if deposit else {}),
         **payment_terms(config),
         "pricing": [price_record(db, room, start, end, [], False)],
     }
@@ -307,10 +329,20 @@ def new_booking_save(
         f"{status}, paid {deposit}",
     )
     db.commit()
+    if deposit and request.headers.get("accept") == "application/json":
+        return transaction_response(request, extension, booking.id, submission)
     tab = "requests" if status == "pending" else "bookings"
     return RedirectResponse(f"/{extension}/admin#{tab}", 303)
 
 
+def transaction_response(request, extension, booking_id, key):
+    url = f"/{extension}/admin/edit_booking/{booking_id}?recorded={key}"
+    if request.headers.get("accept") == "application/json":
+        return JSONResponse({"state": "saved", "url": url})
+    return RedirectResponse(url, 303)
+
+
+@router.post("/{extension}/admin/edit_booking/{booking_id}/check", name="check_entry")
 @router.post("/{extension}/admin/edit_booking/{booking_id}")
 def edit_booking_save(
     request: Request,
@@ -337,9 +369,55 @@ def edit_booking_save(
     correction_id: int | None = Form(None),
     correction_amount: Decimal | None = Form(None),
     correction_reason: str = Form("", max_length=500),
+    payment_amount: Decimal | None = Form(None),
+    transaction_key: str = Form("", max_length=32),
     context: dict = Depends(verify_hotel_admin),
     db: Session = Depends(get_db),
 ):
+    checking = request.scope["route"].name == "check_entry"
+    transaction = None
+    if payment_amount is not None and not payment_amount.is_finite():
+        raise HTTPException(400, "Invalid payment")
+    movement = bool(payment_amount) or refund_payment is not None or correction_amount is not None
+    if checking or (movement and transaction_key) or payment_amount:
+        require_admin(context)
+        if not movement or len(transaction_key) != 32 or any(c not in "0123456789abcdef" for c in transaction_key):
+            raise HTTPException(400, "Invalid transaction")
+        if sum((bool(payment_amount), refund_payment is not None, correction_amount is not None)) != 1:
+            raise HTTPException(400, "Choose one transaction")
+        site = context["config"]
+        db.refresh(site, with_for_update=True)
+        current = db.query(models.Booking).filter_by(
+            id=booking_id, site_config_id=site.id
+        ).with_for_update().first()
+        if not current:
+            raise HTTPException(404)
+        fingerprint = hashlib.sha256(json.dumps([
+            context["user"].id, booking_id, version, guest_name, guest_email, guest_phone,
+            check_in, check_out, booking_date, session_type, room_unit_id, status, notes,
+            str(payment_amount), str(refund_payment), correction_id, str(correction_amount),
+            correction_reason, payment_method, debt_reason, str(refundable), fee_reason, str(deposit),
+        ]).encode()).hexdigest()
+        transaction = {"key": transaction_key, "fingerprint": fingerprint}
+        saved = (current.terms or {}).get("web_entries", {}).get(transaction_key)
+        if saved:
+            if saved["fingerprint"] != fingerprint:
+                return JSONResponse({"state": "conflict"}, 409)
+            return transaction_response(request, extension, booking_id, transaction_key)
+        if current.version != version or checking:
+            stale = current.version != version
+            return JSONResponse({
+                "state": "changed" if stale else "missing",
+                "paid": str(current.deposit_amount),
+                "balance": str(current.balance_due) if current.balance_due is not None else None,
+                "refund_due": str(current.refund_due), "status": current.display_status,
+            }, 409 if stale else 200)
+        if payment_amount:
+            if payment_amount < 0 or payment_amount > current.total_price - current.deposit_amount:
+                raise HTTPException(400, "Check the payment amount")
+            deposit = current.deposit_amount + payment_amount
+        if correction_amount is None and not payment_method:
+            raise HTTPException(400, "Choose a payment method")
     preview = save_changes(
         booking_id,
         version,
@@ -362,6 +440,7 @@ def edit_booking_save(
         fee_reason,
         refund_payment,
         correction_id, correction_amount, correction_reason, payment_method,
+        transaction=transaction, web=True,
     )
     if preview:
         return templates.TemplateResponse(
@@ -389,6 +468,8 @@ def edit_booking_save(
                 ),
             ),
         )
+    if transaction:
+        return transaction_response(request, extension, booking_id, transaction_key)
     return RedirectResponse(return_list(request, extension), 303)
 
 
@@ -414,7 +495,7 @@ def save_changes(
     fee_reason="",
     refund_payment=None,
     correction_id=None, correction_amount=None, correction_reason="",
-    payment_method=None,
+    payment_method=None, transaction=None, web=False,
 ):
     config = context["config"]
     db.refresh(config, with_for_update=True)
@@ -455,7 +536,7 @@ def save_changes(
         }
         log_activity(db, config.id, context["user"].username, "Payment correction",
                      booking.booking_code, f"Payment #{correction_id}, -{amount}: {reason}")
-        db.commit()
+        finance.commit_entry(db, booking, entry, transaction)
         return
     if refund_payment is not None:
         require_admin(context)
@@ -466,8 +547,10 @@ def save_changes(
             or refund_payment != money(refund_payment, config.currency)
         ):
             raise HTTPException(400, "Check the refund amount. تحقق من مبلغ الاسترداد")
+        if web and not payment_method:
+            raise HTTPException(400, "Choose a refund method")
         booking.refund_paid += refund_payment
-        record_payment(db, booking, -refund_payment, context, payment_method)
+        entry = record_payment(db, booking, -refund_payment, context, payment_method)
         log_activity(
             db,
             config.id,
@@ -476,7 +559,7 @@ def save_changes(
             booking.booking_code,
             str(refund_payment),
         )
-        db.commit()
+        finance.commit_entry(db, booking, entry, transaction)
         return
     transitions = {
         "pending": {"confirmed", "cancelled"},
@@ -509,6 +592,8 @@ def save_changes(
         raise HTTPException(400, "Invalid payment")
     if deposit < booking.deposit_amount:
         raise HTTPException(409, "Use payment correction to lower the amount received. استخدم تصحيح الدفعة لتخفيض المبلغ")
+    if web and deposit > booking.deposit_amount and (moved or swap):
+        raise HTTPException(409, "Save the move before recording a payment. احفظ التعديل قبل تسجيل الدفعة")
     if booking.status == "checked_out":
         require_admin(context)
         if moved or swap or not booking.deposit_amount < deposit <= booking.total_price:
@@ -767,7 +852,10 @@ def save_changes(
     )
     if status == "checked_out" and was_checked_in and booking.assigned_unit:
         booking.assigned_unit.condition = "cleaning"
+    entry = None
     if not excess:
-        record_payment(db, booking, deposit - original_paid, context, payment_method)
+        if web and deposit > original_paid and not payment_method:
+            raise HTTPException(400, "Choose a payment method")
+        entry = record_payment(db, booking, deposit - original_paid, context, payment_method)
     booking.notes, booking.deposit_amount = notes, deposit
-    db.commit()
+    finance.commit_entry(db, booking, entry, transaction)

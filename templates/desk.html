@@ -30,23 +30,34 @@ if(new URLSearchParams(location.search).has('saved')&&sessionStorage.getItem(que
  const y=Number(sessionStorage.getItem(queueKey+'-scroll'));sessionStorage.removeItem(queueKey+'-scroll');
  window.addEventListener('load',()=>scrollTo(0,y));
 }
-document.addEventListener('submit',e=>{if(/(review|group-proof)\//.test(e.target.action))sessionStorage.setItem(queueKey,JSON.stringify({query:location.search,y:scrollY}))});
+document.addEventListener('submit',e=>{if(!e.defaultPrevented&&/(review|group-proof)\//.test(e.target.action))sessionStorage.setItem(queueKey,JSON.stringify({query:location.search,y:scrollY}))});
 </script>
-{% for a,b in actions %}{% if a.batch %}{% include 'group_review.html' %}{% else %}<article><div class="d-flex gap-2 flex-wrap justify-content-between">
+<script defer src="/static/reviews.js"></script>
+{% for a,b in actions %}
+{% set affected=groups[a.batch] if a.batch else [(a,b)] %}
+<section data-review="{{ a.id }}" data-state="{{ a.result }}" data-status-url="{{ root }}/desk?tab=requests&review_id={{ a.id }}&lang={{ lang }}" data-decision="{{ a.original.get('decision_id','') if a.original is mapping else '' }}">
+<div role="status" data-review-note></div>
+{% if a.batch %}{% include 'group_review.html' %}{% else %}<article><div class="d-flex gap-2 flex-wrap justify-content-between">
 <b>{{ b.guest_name }} · {{ b.booking_code }}</b>
-<span>{{ a.created.date() }} · {{ status_label(b.status) }}</span></div>
+<span>{{ a.created.astimezone(today_tz).strftime("%Y-%m-%d %H:%M") }} · {{ status_label(b.display_status) }}</span></div>
 <h4>{{ {'proof':tr('Payment proof','إثبات الدفع'),'cancel':tr('Cancellation','إلغاء'),'change':tr('Change','تعديل')}[a.kind] }}</h4>
-<p>{{ a.text }}</p>
+<p dir="auto">{{ a.text }}</p>
+{% include "review_comparison.html" %}
 {% if a.kind=='proof' %}<div class="row my-2"><div class="col-md-6"><img loading="lazy" style="max-height:280px;max-width:100%" alt="{{ tr('Payment proof','إثبات الدفع') }}" src="{{ root }}/proof/{{ a.id }}"></div><div class="col-md-6">{{ b.check_in }} – {{ b.check_out }}<p>{{ tr("Paid / total","المدفوع / الإجمالي") }} · {{ b.deposit_amount }} / {{ b.total_price }} {{ config.currency }}</p></div></div><a href="{{ root }}/proof/{{ a.id }}" target="_blank" rel="noopener">{{ tr('View private receipt','عرض الإيصال الخاص') }}</a> · {% endif %}
 <a href="{{ root }}/edit_booking/{{ b.id }}?review={{ a.id }}" target="_blank" rel="noopener">{{ tr("Open reservation","فتح الحجز") }}</a>
-{% if a.result=='open' %}<form class="mt-3" method="post" action="{{ root }}/review/{{ a.id }}">{{ token() }}
+{% if a.result=='open' %}<form class="mt-3" method="post" action="{{ root }}/review/{{ a.id }}">{{ token() }}{% include "review_fields.html" %}
 {% if a.kind=='proof' %}<label class="d-block">{{ tr("Matching payment after upload","الدفعة المطابقة بعد رفع الإثبات") }}
 <select name="payment_id" class="form-select"><option value="">{{ tr("Select a payment","اختر الدفعة") }}</option>{% for p in matches[a.id] %}<option value="{{ p.id }}" {% if matches[a.id]|length==1 %}selected{% endif %}>#{{ p.id }} · {{ p.amount }} {{ p.currency }} · {{ p.created.astimezone(today_tz).strftime('%Y-%m-%d %H:%M') }} · {{ p.actor }}</option>{% endfor %}</select></label>{% endif %}
 <label class="d-block">{{ tr("Message to guest (required to decline)","رسالة للضيف (مطلوبة عند الرفض)") }}<textarea maxlength="500" name="explanation" class="form-control"></textarea></label>
-<button class="btn btn-success" name="result" value="accepted">{{ tr("Handled · accept","تم التنفيذ · قبول") }}</button>
-<button class="btn btn-outline-danger" name="result" value="declined">{{ tr("Decline","رفض") }}</button></form>
+{% if a.kind=='change' and not a.requested %}
+<label class="d-block my-2"><input type="checkbox" name="text_confirmed" required> {{ tr("I verified that the saved change matches the guest’s message.","تحققت من أن التعديل المحفوظ يطابق رسالة الضيف.") }}</label>
+{% endif %}
+<button class="btn btn-success" name="result" value="accepted" {% if a.kind=='change' and (not a.previous_selection or a.previous_selection==b.selection() or (a.requested and not a.matches_request(b))) or a.kind=='cancel' and b.display_status!='cancelled' %}disabled{% endif %}>{{ tr("Handled · accept","تم التنفيذ · قبول") }}</button>
+<button formnovalidate class="btn btn-outline-danger" name="result" value="declined">{{ tr("Decline","رفض") }}</button></form>
 {% else %}<p>{{ tr('Accepted','مقبول') if a.result=='accepted' else tr('Declined','مرفوض') }} · {{ a.reviewer }} {% if a.payment_id %} · {{ tr("Payment","دفعة") }} #{{ a.payment_id }}{% endif %} · {{ a.explanation or '' }}</p>{% endif %}
-</article>{% endif %}{% else %}<article>{{ tr("No guest requests yet.","لا توجد طلبات ضيوف حالياً.") }}</article>{% endfor %}
+</article>{% endif %}
+</section>
+{% else %}<article>{{ tr("No guest requests yet.","لا توجد طلبات ضيوف حالياً.") }}</article>{% endfor %}
 {% elif tab=='sales' %}
 {% set r=report %}
 <form class="d-flex flex-wrap align-items-center gap-2 no-print"><input type="hidden" name="tab" value="sales">

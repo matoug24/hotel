@@ -2,18 +2,18 @@
 <h4>{{ tr('Group transfer','تحويل للمجموعة') }} · {{ b.group_code }} · {{ b.guest_name }}</h4>
 <img loading="lazy" style="display:block;max-height:280px;max-width:100%" alt="{{ tr('Payment proof','إثبات الدفع') }}" src="{{ root }}/proof/{{ a.id }}">
 <a href="{{ root }}/proof/{{ a.id }}" target="_blank" rel="noopener">{{ tr('View private receipt','عرض الإيصال الخاص') }}</a>
-<form method="post" action="{{ root }}/group-proof/{{ a.batch }}">{{ token() }}
+<form method="post" action="{{ root }}/group-proof/{{ a.batch }}">{{ token() }}{% if a.result=="open" %}{% include "review_fields.html" %}{% endif %}
 {% for part,room in groups[a.batch] %}
-<p><a href="{{ root }}/edit_booking/{{ room.id }}">{{ room.booking_code }} · {{ room.assigned_unit.label }}</a> · {{ status_label(room.display_status) }} · {{ tr('Balance','المتبقي') }} {{ room.total_price-room.deposit_amount }} {{ config.currency }}
+<p data-current><a href="{{ root }}/edit_booking/{{ room.id }}">{{ room.booking_code }} · {{ room.assigned_unit.label }}</a> · {{ status_label(room.display_status) }} · {{ room.check_in }} – {{ room.check_out }} · {{ tr('Balance','المتبقي') }} {{ room.total_price-room.deposit_amount }} {{ config.currency }}
 {% if part.payment_id %} · {{ tr("Payment","دفعة") }} #{{ part.payment_id }}{% endif %}</p>
 {% if a.result=='open' %}
 <input type="hidden" name="booking_ids" value="{{ room.id }}">
-<label>{{ tr('Apply to this room','تخصيص للغرفة') }} <input class="form-control" name="portions" type="number" min="0" step="0.001" max="{{ room.total_price-room.deposit_amount }}"></label>
+<label>{{ tr('Apply to this room','تخصيص للغرفة') }} <input class="form-control" name="portions" type="number" required min="{{ '0.001' if config.currency=='LYD' else '0.01' }}" step="{{ '0.001' if config.currency=='LYD' else '0.01' }}" max="{{ room.total_price-room.deposit_amount }}"></label>
 {% endif %}
 {% endfor %}
 {% if a.result=='open' %}
-<label>{{ tr('Verified transfer total','إجمالي التحويل المتحقق منه') }} <input class="form-control" name="transfer" type="number" min="0" step="0.001"></label>
-    {% include "payment_method.html" %}
+<label>{{ tr('Verified transfer total','إجمالي التحويل المتحقق منه') }} <input class="form-control" name="transfer" type="number" required min="{{ '0.001' if config.currency=='LYD' else '0.01' }}" step="{{ '0.001' if config.currency=='LYD' else '0.01' }}"></label>
+    {% with method_required=true %}{% include "payment_method.html" %}{% endwith %}
 <label class="d-block">{{ tr('Message to guest (required to decline)','رسالة للضيف (مطلوبة عند الرفض)') }}<input class="form-control" name="explanation" maxlength="500"></label>
 <button class="btn btn-success" name="result" value="accepted">{{ tr('Record payments and approve all','تسجيل الدفعات وقبول الكل') }}</button>
 <button formnovalidate class="btn btn-outline-danger" name="result" value="declined">{{ tr('Decline all','رفض الكل') }}</button>

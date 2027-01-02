@@ -1,6 +1,17 @@
 {% from "method_label.html" import method_label with context %}
+{% if user.role=='admin' %}<script defer src="/static/transactions.js"></script>{% endif %}
+{% if confirmed_entry %}
+{% set e=confirmed_entry %}
+<section class="alert alert-success" role="status" data-recorded>
+<strong>{{ tr("Correction recorded","تم تسجيل التصحيح") if e.original else tr("Refund recorded","تم تسجيل الاسترداد") if e.kind=="refunds" else tr("Payment recorded","تم تسجيل الدفعة") }} · <bdi>{{ booking.booking_code }}</bdi></strong>
+<p><a href="#entry-{{ e.id }}">{{ tr("Transaction","المعاملة") }} #{{ e.id }}</a> · <bdi>{{ e.amount }} {{ e.currency }}</bdi> · {{ method_label(e.method) }} · <bdi>{{ e.stamp }}</bdi> {{ tr("Tripoli time","بتوقيت طرابلس") }}</p>
+<p>{{ tr("After this transaction","بعد هذه المعاملة") }} ·
+{% if saved_balances.balance is not none %}{{ tr('Balance','الرصيد المتبقي') }} <bdi>{{ saved_balances.balance }} {{ e.currency }}</bdi> · {% endif %}
+{{ tr('Refund due','المتبقي للاسترداد') }} <bdi>{{ saved_balances.refund_due }} {{ e.currency }}</bdi></p>
+</section>
+{% endif %}
 {% if payment_history %}
-<details class="card p-3 mb-3" id="payments">
+<details class="card p-3 mb-3" id="payments" {% if confirmed_entry %}open{% endif %}>
 <summary class="fw-semibold">{{ tr("Payment timeline","سجل المدفوعات") }} · {{ payment_history|length }} · {{ tr("Tripoli time","توقيت طرابلس") }}</summary>
 <ol class="list-unstyled mb-0">
 {% for e in payment_history %}

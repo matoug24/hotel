@@ -78,6 +78,15 @@ class Receipt(unittest.TestCase):
                         target = Path(".review-tools/receipt-fixtures")
                         target.mkdir(parents=True, exist_ok=True)
                         (target / f"{slug}-{theme}-{lang}.html").write_text(r.text, encoding="utf8")
+                        lookup = c.get(f"/{slug}/manage?lang={lang}")
+                        (target / f"{slug}-{theme}-{lang}-lookup.html").write_text(lookup.text, encoding="utf8")
+                        site.suspended = True
+                        db.commit()
+                        locked = c.get(path)
+                        self.assertNotIn("data-guest-request", locked.text)
+                        (target / f"{slug}-{theme}-{lang}-locked.html").write_text(locked.text, encoding="utf8")
+                        site.suspended = False
+                        db.commit()
 
             def send(raw, token, **fields):
                 return c.post(path + "/request", data=dict(

@@ -9,14 +9,53 @@
 <button class="btn btn-link btn-sm">{{ tr("Stop booking messages","إيقاف رسائل الحجز") }} · {{ b.terms.updates }}</button></form>
 {% endif %}
 {% set names={'proof':tr('Payment proof','إثبات الدفع'),'change':tr('Change request','طلب تعديل'),'cancel':tr('Cancellation request','طلب إلغاء')} %}
-{% for a in b.actions %}<p class="mb-1"{% if a.kind=='proof' and a.original is mapping and a.original.upload_id %} data-upload="{{ a.original.upload_id }}"{% endif %}>{{ names[a.kind] }} · {{ tr('Awaiting review','قيد المراجعة') if a.result=='open' else (tr('Accepted','مقبول') if a.result=='accepted' else tr('Declined','مرفوض')) }}{% if a.explanation %} · {{ a.explanation }}{% endif %}</p>{% endfor %}
+{% set pending_kinds=b.actions|selectattr('result','equalto','open')|map(attribute='kind')|list %}
+{% set waiting='cancel' in pending_kinds or 'change' in pending_kinds %}
+{% for a in b.actions|reverse %}
+<div class="my-2 border-start ps-2" {% if a.original is mapping %}{% if a.kind=='proof' and a.original.upload_id %}data-upload="{{ a.original.upload_id }}"{% elif a.original.submission %}data-received="{{ a.original.submission }}"{% endif %}{% endif %}>
+<strong>{{ names[a.kind] }} · {{ tr('Awaiting review','قيد المراجعة') if a.result=='open' else (tr('Accepted','مقبول') if a.result=='accepted' else tr('Declined','مرفوض')) }}</strong>
+{% if tripoli and a.created %}<div class="small">{{ tr('Submitted · Tripoli','تاريخ الإرسال · طرابلس') }} <bdi>{{ a.created.astimezone(tripoli).strftime('%Y-%m-%d %H:%M') }}</bdi></div>{% endif %}
+{% if a.kind in ['change','cancel'] and a.text %}<p dir="auto" class="lines text-break">{{ a.text }}</p>{% endif %}
+{% if a.explanation %}<p>{{ tr('Property response','رد المنشأة') }} · <bdi>{{ a.explanation }}</bdi></p>{% endif %}
+</div>
+{% endfor %}
 {% if not config.suspended and b.receipt_status in ['pending','confirmed'] %}
-<details class="my-3"><summary>{{ tr("Send proof or request a change","إرسال إثبات دفع أو طلب تعديل") }}</summary>
+{% if waiting %}<p>{{ tr("Wait for the property's decision before requesting another change or cancellation.","انتظر رد المنشأة قبل تقديم طلب تعديل أو إلغاء آخر.") }}</p>{% endif %}
+{% set proof_allowed=b.deposit_amount<b.total_price and 'proof' not in pending_kinds %}
+{% if proof_allowed or not waiting %}
+<details class="my-3"><summary>{{ tr("Send payment proof","إرسال إثبات الدفع") if waiting else tr("Payment and reservation requests","الدفع وطلبات الحجز") }}</summary>
 <p class="small">{{ tr("A request does not change your booking or extend the payment deadline. Upload only the transfer receipt, hiding unrelated account details.","تقديم الطلب لا يغيّر الحجز أو يمدد المهلة. ارفع إيصال التحويل فقط بعد إخفاء بيانات الحساب غير الضرورية.") }}</p>
-{% for kind,label in names.items() if (kind!="proof" or b.deposit_amount<b.total_price) and kind not in (b.actions|selectattr('result','equalto','open')|map(attribute='kind')|list) %}
-<form data-draft="{{ b.id }}-{{ kind }}"{% if kind=='proof' %} data-proof="{{ b.id }}"{% endif %} action="{{ receipt_path }}/request" method="post" enctype="multipart/form-data" class="my-3">{{ csrf_input(request) }}
+{% for kind,label in names.items() if (proof_allowed if kind=='proof' else not waiting) %}
+<form data-draft="{{ b.id }}-{{ kind }}"{% if kind=='proof' %} data-proof="{{ b.id }}"{% else %} data-guest-request{% endif %} action="{{ receipt_path }}/request" method="post" enctype="multipart/form-data" class="my-3">{{ csrf_input(request) }}
 <input name="booking_id" type="hidden" value="{{ b.id }}"><input name="kind" type="hidden" value="{{ kind }}">
 {% if kind=="proof" %}{% include "guest/proof_input.html" %}
-{% else %}<input class="form-control" name="details" placeholder="{{ tr('Details or requested dates','التفاصيل أو التواريخ المطلوبة') }}" maxlength="1000" {% if kind=="change" %}required{% endif %}>{% endif %}
-<button class="btn btn-outline-secondary mt-1">{{ label }}</button></form>{% endfor %}</details>{% endif %}
+{% else %}
+<input type="hidden" name="submission" value="{{ submission_id() if submission_id else '' }}">
+<input type="hidden" name="revision" value="{{ b.version }}">
+<fieldset class="border rounded p-3">
+<legend class="fs-6">{{ label }}</legend>
+{% if kind=='change' %}
+<p class="small">{{ tr("Choose new dates or describe the change below. Staff will check availability and price.","اختر تواريخ جديدة أو اكتب التعديل أدناه. سيتحقق الموظفون من التوفر والسعر.") }}</p>
+<label class="w-100">{{ tr("Event date","تاريخ المناسبة") if hall else tr("Arrival","الوصول") }}<input class="form-control" type="date" name="arrival" min="{{ local_today }}"></label>
+{% if hall %}
+<label class="w-100">{{ tr("Session","الفترة") }}<select class="form-select" name="session">
+<option value="">{{ tr("Keep current session","الاحتفاظ بالفترة الحالية") }}</option>
+{% for r in config.rooms if r.is_active %}<option value="{{ r.session_type }}">{{ copy_for(r,'name') }}</option>{% endfor %}
+</select></label>
+{% else %}
+<label class="w-100">{{ tr("Departure","المغادرة") }}<input class="form-control" type="date" name="departure" min="{{ local_today }}"></label>
+{% endif %}
+{% else %}
+<p><bdi>{{ b.booking_code }}</bdi> · {{ copy_for(b.room,'name') }} {% if b.assigned_unit %}· {{ b.assigned_unit.label }}{% endif %}</p>
+<p><bdi>{{ b.check_in.strftime('%Y-%m-%d %H:%M') }} – {{ b.check_out.strftime('%Y-%m-%d %H:%M') }}</bdi></p>
+<p>{{ tr("Amount paid","المبلغ المدفوع") }} · <bdi>{{ b.net_received }} {{ config.currency }}</bdi></p>
+<p>{{ tr("Staff must review this request. A refund is not guaranteed.","يجب أن يراجع الموظفون الطلب. استرداد المبلغ غير مضمون.") }}</p>
+<label><input type="checkbox" name="reviewed" required> {{ tr("I want to request cancellation of this reservation only.","أريد طلب إلغاء هذا الحجز فقط.") }}</label>
+{% endif %}
+<label class="w-100">{{ tr("Notes","ملاحظات") }}<input class="form-control" name="details" maxlength="1000"></label>
+<p role="status" data-request-note></p>
+</fieldset>
+{% endif %}
+<button type="submit" class="btn btn-outline-secondary mt-1">{{ tr('Send cancellation request','إرسال طلب الإلغاء') if kind=='cancel' else label }}</button></form>
+{% endfor %}</details>{% endif %}{% endif %}
 </div>

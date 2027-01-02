@@ -45,7 +45,12 @@
     form.querySelector('button[type=submit],button:not([type])').disabled =
       uploading || !!checking || !ready || (controls(form).length > 0 && selected(form).length < 2);
   }
+  const requestNote=(form,text)=>{form.querySelector('[data-request-note]').textContent=text;};
+  const sent=tr('Request received. Review the latest status below.','تم استلام الطلب. راجع الحالة أدناه.');
   function sync() {
+    for(const form of root.querySelectorAll('[data-guest-request]')){
+      form.querySelector('[type=submit]').disabled=uploading||!!checking||!!form.dataset.uncertain;
+    }
     for (const form of root.querySelectorAll('[data-proof]')) {
       groupTotal(form);
       enable(form);
@@ -147,6 +152,46 @@
     for (const old of drafts) {
       const next = old.dataset.proof ? fresh.querySelector('[data-proof="'+old.dataset.proof+'"]')
         : fresh.querySelector('[data-draft="'+old.dataset.draft+'"]');
+      if(old.hasAttribute('data-guest-request')){
+        const id=old.elements.submission.value;
+        if([...fresh.querySelectorAll('[data-received]')].some(n=>n.dataset.received===id)){
+          message=sent;
+          continue;
+        }
+        const inputs=[...old.querySelectorAll('[name=arrival],[name=departure],[name=session],[name=details]')];
+        const draft=inputs.map(n=>n.value).filter(Boolean).join(' · ');
+        if(!next){
+          if(draft){
+            const copy=document.createElement('p');
+            copy.dataset.unsent='';
+            copy.textContent=tr('Unsent draft','مسودة لم ترسل')+' · '+old.closest('[data-booking]').dataset.booking+' · '+draft;
+            fresh.querySelector('.status-tools').after(copy);
+          }
+          if(old.dataset.uncertain||draft||old.elements.reviewed?.checked)
+            message=tr('Reservation updated. Review its status before continuing.','تغيّرت حالة الحجز. راجعها قبل المتابعة.');
+          continue;
+        }
+        if(old.closest('details').open)next.closest('details').open=true;
+        let changed=old.elements.revision.value!==next.elements.revision.value;
+        for(const input of inputs){
+          const other=next.elements.namedItem(input.name);
+          if(!other){changed=true;continue}
+          other.value=input.value;
+          if(other.value!==input.value)changed=true;
+        }
+        if(!changed){
+          next.elements.submission.value=id;
+          if(old.elements.reviewed)next.elements.reviewed.checked=old.elements.reviewed.checked;
+          if(old.dataset.uncertain){
+            next.dataset.retry='1';
+            requestNote(next,tr('No matching request found. You can retry.','لم يظهر طلب مطابق. يمكنك إعادة المحاولة.'));
+          }
+        }else{
+          requestNote(next,tr('Details changed. Review the reservation again.','تغيرت التفاصيل. راجع الحجز مجدداً.'));
+        }
+        if(old.contains(active))focus=next.elements.namedItem(active.name);
+        continue;
+      }
       const s = state(old);
       const text = old.elements.namedItem('details');
       if (s && received.has(s.id)) {
@@ -215,6 +260,43 @@
     sync();
     return checking;
   }
+  async function sendGuestRequest(form){
+    if(uploading||checking||form.dataset.uncertain||!form.isConnected)return;
+    const data=new FormData(form);
+    const id=data.get('submission');
+    const fieldset=form.querySelector('fieldset');
+    uploading=true;
+    fieldset.disabled=true;
+    sync();
+    requestNote(form,tr('Sending request…','جارٍ إرسال الطلب…'));
+    try{
+      const {response,body}=await request(form.action,{method:'POST',body:data},20000);
+      if(response.ok&&body.includes('data-received="'+id+'"')){
+        render(body);
+      }else if(response.status===400||response.status===422){
+        requestNote(form,tr('Check your dates and session or describe the change in Notes.','تحقق من التواريخ والفترة أو صف التعديل في الملاحظات.'));
+      }else if(response.status===429){
+        requestNote(form,tr('Too many requests. Try again later.','طلبات كثيرة. حاول لاحقاً.'));
+      }else throw Error();
+    }catch{
+      form.dataset.uncertain='1';
+      requestNote(form,tr('Delivery uncertain. Check reservation status before retrying.','لم نتأكد من وصول الطلب. تحقق من حالة الحجز قبل إعادة المحاولة.'));
+      deferred=true;
+    }finally{
+      uploading=false;
+      fieldset.disabled=!!form.dataset.uncertain;
+      sync();
+      if(deferred){deferred=false;await refresh()}
+    }
+  }
+  document.addEventListener('input',event=>{
+    const form=event.target.closest('[data-guest-request]');
+    if(form?.dataset.retry){
+      form.elements.submission.value=randomId();
+      delete form.dataset.retry;
+      requestNote(form,'');
+    }
+  });
   async function send(form) {
     if (uploading || checking || !form.isConnected) return;
     const s = state(form);
@@ -272,6 +354,11 @@
     }
   });
   document.addEventListener('submit', e => {
+    if(e.target.matches('[data-guest-request]')){
+      e.preventDefault();
+      sendGuestRequest(e.target);
+      return;
+    }
     if (!e.target.matches('[data-proof]')) return;
     e.preventDefault();
     send(e.target);

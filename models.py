@@ -363,6 +363,25 @@ class Delivery(Base):
 
 
 class GuestAction(Base):
+    @property
+    def previous_selection(self):
+        return self.original.get("selection") if isinstance(self.original, dict) else self.original
+
+    @property
+    def requested(self):
+        return self.original.get("requested") if isinstance(self.original, dict) else None
+
+    def matches_request(self, booking):
+        target = self.requested
+        return bool(target) and (
+            (not target["arrival"] or target["arrival"] == booking.check_in.date().isoformat())
+            and (not target["departure"] or target["departure"] == booking.check_out.date().isoformat())
+            and (not target["session"] or (
+                target["session"] == booking.room.session_type
+                and target["session_id"] == booking.room_type_id
+            ))
+        )
+
     batch = Column(String)
     original = Column(JSON)
     explanation = Column(Text)

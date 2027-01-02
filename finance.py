@@ -104,3 +104,24 @@ def timeline(db, booking):
              proof=a.id if a else None, parts=allocations.get(a.batch, []) if a else [])
         for e, a in rows
     ]
+
+
+def commit_entry(db, booking, entry, transaction):
+    """Persist the exact web submission and its resulting balance atomically."""
+    if transaction is not None:
+        if entry is None:
+            raise HTTPException(400, "No payment movement")
+        db.flush([entry])
+        saved = {
+            "entry": entry.id,
+            "fingerprint": transaction["fingerprint"],
+            "balance": str(booking.balance_due) if booking.balance_due is not None else None,
+            "refund_due": str(booking.refund_due),
+        }
+        terms = booking.terms or {}
+        booking.terms = {
+            **terms, "web_entries": {
+                **terms.get("web_entries", {}), transaction["key"]: saved
+            },
+        }
+    db.commit()

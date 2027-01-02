@@ -16,8 +16,7 @@
     {% if balance>0 and user.role=='admin' %}
     <form method="post">{{ csrf_input(request) }}
       {% for key,val in [('version',booking.version),('guest_name',booking.guest_name),('status',booking.status),('check_in',booking.check_in.date()),('check_out',booking.check_out.date())] %}<input type="hidden" name="{{ key }}" value="{{ val }}">{% endfor %}
-      <label>{{ tr('Total received including this payment','إجمالي المقبوض شاملاً الدفعة الحالية') }}<input type="number" name="deposit" value="{{ booking.deposit_amount }}" step="0.001" min="{{ booking.deposit_amount }}" max="{{ booking.total_price }}" required></label>
-    {% include "payment_method.html" %}
+      {% include "payment_entry.html" %}
       <button class="btn btn-primary">{{ tr('Record payment','تسجيل دفعة') }}</button>
     </form>
     {% endif %}
@@ -25,6 +24,7 @@
     <div class="card shadow p-4">
         {% if booking.status=='checked_in' %}<label>{{ tr("Reason required for checkout with debt","سبب المغادرة برصيد مستحق مطلوب") }}<input name="debt_reason" form="editStay" class="form-control" maxlength="500"></label>{% endif %}
         <form id="editStay" method="post">{{ csrf_input(request) }}
+        {% include "review_copy.html" %}
         {% if booking %}<input type="hidden" name="version" value="{{ booking.version }}">
         {% if booking.status=="pending" %}<div class="alert alert-warning">{{ tr("Payment deadline", "مهلة الدفع بتوقيت طرابلس") }} <b>{{ deadline(booking) }}</b></div>{% endif %}
         <p>{{ booking.guests_count }} {{ tr("guests","ضيوف") }}</p>{% endif %}
@@ -49,12 +49,7 @@
                         <input type="text" class="form-control" value="{{ config.currency }} {{ booking.total_price }}" disabled>
                     </div>
                     <div class="col-md-4 mb-2">
-                        <label class="fw-bold">{{ tr("Deposit Paid", "المبلغ المدفوع") }}</label>
-                        <div class="input-group">
-                            <span class="input-group-text">{{ config.currency }}</span>
-                            <input type="number" step="0.001" name="deposit" min="0" {% if user.role!="admin" %}readonly{% endif %} value="{{ booking.deposit_amount }}" class="form-control">
-                        </div>
-                        {% include "payment_method.html" %}
+                        {% include "payment_entry.html" %}
                     </div>
                     <div class="col-md-4 mb-2">
                         <label class="fw-bold text-danger">{{ tr("Remaining Balance", "الرصيد المتبقي") }}</label>

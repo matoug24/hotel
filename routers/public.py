@@ -734,6 +734,8 @@ def show_receipt(request, config, bookings, path):
             "config": config,
             "bookings": bookings,
             "receipt_path": path,
+            "submission_id": lambda: uuid.uuid4().hex,
+            "tripoli": LIBYA_TZ,
             "pending": pending,
             "checked_at": now.strftime("%H:%M:%S"),
             "remaining_seconds": max(0, int(pending.hold_until.timestamp()) + 1 - int(now.timestamp()))

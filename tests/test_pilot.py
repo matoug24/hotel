@@ -21,6 +21,23 @@ def client():
 
 
 def post(c, path, **data):
+    if ("/admin/review/" in path or "/admin/group-proof/" in path) and "stamp" not in data:
+        # Existing flow tests submit against the current page. Stale-page tests
+        # pass their original stamp explicitly.
+        from models import GuestAction
+        from routers.operations import review_stamp
+        with SessionLocal() as db:
+            key = path.rsplit("/", 1)[1]
+            rows = db.query(GuestAction, Booking).join(Booking, GuestAction.booking_id == Booking.id)
+            rows = rows.filter(GuestAction.batch == key if "/group-proof/" in path else GuestAction.id == int(key))
+            data["stamp"] = review_stamp(rows.order_by(Booking.id).all())
+            data.setdefault("decision_id", uuid4().hex)
+    # Legacy scenarios use cumulative paid amounts. Exercise the web method
+    # selector for them, leaving explicit blank-method and incremental tests alone.
+    if ("/admin/edit_booking/" in path or path.endswith("/admin/new_booking")) and (
+        data.get("deposit") or data.get("refund_payment")
+    ) and "transaction_key" not in data:
+        data.setdefault("payment_method", "cash")
     if path.endswith("/admin/new_booking"):
         data.setdefault("submission", uuid4().hex)
     if path.endswith("/book/confirm") and "quote_token" not in data:
@@ -380,8 +397,8 @@ class Pilot(unittest.TestCase):
                 booking_date=day(4),
                 session_type="Evening",
                 guest_name="Event",
-                status="confirmed",
-                deposit=50,
+                status="pending",
+                deposit=0,
                 version=b.version,
             )
             self.assertEqual(r.status_code, 409)
@@ -394,8 +411,8 @@ class Pilot(unittest.TestCase):
                 booking_date=day(4),
                 session_type="Evening",
                 guest_name="Event",
-                status="confirmed",
-                deposit=50,
+                status="pending",
+                deposit=0,
                 version=b.version,
                 review_token=token,
             )
@@ -405,6 +422,11 @@ class Pilot(unittest.TestCase):
                 (b.room_type_id, b.total_price, b.check_in.hour),
                 (self.evening, 800, 16),
             )
+
+            self.assertEqual(post(self.hall, path, booking_date=day(4), session_type="Evening",
+                                  guest_name="Event", status="confirmed", payment_method="cash",
+                                  payment_amount=50, transaction_key=uuid4().hex,
+                                  version=b.version).status_code, 303)
 
     def test_idempotency_and_duration(self):
         c, data = self.guest(50)

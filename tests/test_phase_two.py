@@ -2,6 +2,7 @@
 
 import io
 import os
+from pathlib import Path
 import re
 import unittest
 from datetime import timedelta
@@ -178,6 +179,7 @@ class FollowUp(unittest.TestCase):
         self.assertIn("Proof received", self.c.get(self.url).text)
         a = self.b.actions[0]
         self.assertIn(a.batch, self.admin.get("/luna/admin/desk").text)
+        self.review_fixture("group", f"/luna/admin/desk?review_id={a.id}")
         path = "/luna/admin/group-proof/" + a.batch
         data = dict(
             result="accepted",
@@ -189,6 +191,7 @@ class FollowUp(unittest.TestCase):
         self.db.expire_all()
         self.assertTrue(all(b.deposit_amount == 0 for b in self.rows))
         data.update(portions=[50, 80])
+        self.assertEqual(post(self.admin, path, **{**data, "payment_method": ""}).status_code, 400)
         self.assertEqual(post(self.staff, path, **data).status_code, 403)
         self.assertEqual(post(self.admin, path, **data).status_code, 303)
         self.assertEqual(post(self.admin, path, **data).status_code, 409)
@@ -228,6 +231,104 @@ class FollowUp(unittest.TestCase):
             ).status_code,
             403,
         )
+
+    def review_fixture(self, name, url, reviewer=None):
+        if os.getenv("REVIEW_FIXTURES") == "yes":
+            target = Path(".review-tools/review-fixtures")
+            target.mkdir(parents=True, exist_ok=True)
+            for lang in ("ar", "en"):
+                page = (reviewer or self.admin).get(url + ("&" if "?" in url else "?") + "lang=" + lang)
+                self.assertEqual(page.status_code, 200)
+                (target / f"{name}-{lang}.html").write_text(page.text, encoding="utf8")
+
+    def test_notes_only_review(self):
+        self.reserve(186)
+        self.assertEqual(post(self.c, self.url + "/request", kind="change",
+                              booking_id=self.b.id, details="One day later").status_code, 303)
+        self.db.refresh(self.b)
+        path = f"/luna/admin/review/{self.b.actions[0].id}"
+        fields = dict(check_in=day(187), check_out=day(188))
+        preview = self.change(**fields)
+        token = re.search('name="review_token" value="([^"]+)"', preview.text)[1]
+        self.assertEqual(self.change(**fields, review_token=token).status_code, 303)
+        self.assertEqual(post(self.admin, path, result="accepted").status_code, 409)
+        self.assertEqual(post(self.admin, path, result="accepted", text_confirmed=True).status_code, 303)
+
+    def test_strict_review(self):
+        self.reserve(177)
+        b = self.b
+        self.assertEqual(post(self.c, self.url + "/request", kind="change", booking_id=b.id,
+                              arrival=day(181), departure=day(182), details="Window").status_code, 303)
+        self.db.refresh(b)
+        aid = b.actions[0].id
+        queue = f"/luna/admin/desk?review_id={aid}"
+        review = f"/luna/admin/review/{aid}"
+        editor = self.edit + f"?review={aid}"
+        self.assertIn("data-copy-request", self.admin.get(editor).text)
+        self.review_fixture("editor", editor)
+        self.review_fixture("before", queue)
+
+        def fields():
+            page = self.admin.get(queue).text
+            return {key: re.search(f'name="{key}" value="([^"]+)"', page)[1]
+                    for key in ("stamp", "decision_id")}
+
+        stale = fields()
+        for offset in (180, 181):
+            change = dict(check_in=day(offset), check_out=day(offset + 1))
+            preview = self.change(**change)
+            change["review_token"] = re.search('name="review_token" value="([^"]+)"', preview.text)[1]
+            self.assertEqual(self.change(**change).status_code, 303)
+            if offset == 180:
+                self.assertEqual(post(self.admin, review, **fields(), result="accepted",
+                                      text_confirmed=True, explanation="Alternate").status_code, 409)
+        self.assertEqual(post(self.admin, review, **stale, result="declined", explanation="Old").status_code, 409)
+        self.review_fixture("ready", queue)
+        current = fields()
+        other = fields()
+        with patch.object(notifications, "record") as record:
+            self.assertEqual(post(self.admin, review, **current, result="accepted", explanation="Done").status_code, 303)
+            self.assertEqual(post(self.admin, review, **current, result="accepted").status_code, 409)
+            self.assertEqual(post(self.admin, review, **other, result="declined", explanation="Old").status_code, 409)
+            self.assertEqual(record.call_count, 1)
+        self.assertIn(current["decision_id"], self.admin.get(queue).text)
+        self.review_fixture("resolved", queue)
+        for lang in ("ar", "en"):
+            receipt = self.c.get(self.url + "?lang=" + lang).text
+            self.assertIn(day(181), receipt)
+            self.assertIn("Done", receipt)
+            self.assertNotIn(current["decision_id"], receipt)
+
+    def test_guest_request_recovery(self):
+        self.reserve(161, 2)
+        path = self.url + "/request"
+        change = dict(kind="change", booking_id=self.b.id, submission=uuid4().hex,
+                      revision=self.b.version, arrival=day(165), departure=day(166),
+                      details="<b>Extra towels</b>")
+        cancel = dict(kind="cancel", booking_id=self.b.id, reviewed="yes")
+        self.assertEqual(post(self.c, path, **{**cancel, "reviewed": False}).status_code, 400)
+        self.assertEqual(post(self.c, path, **{**change, "departure": day(164)}).status_code, 400)
+        with patch.object(notifications, "record") as record:
+            for _ in range(2):
+                self.assertEqual(post(self.c, path, **change).status_code, 303)
+            self.assertEqual(record.call_count, 1)
+        self.assertEqual(post(self.c, path, **{**change, "details": "Other"}).status_code, 409)
+        self.assertEqual(post(self.c, path, **cancel).status_code, 409)
+        self.assertEqual(post(self.c, path, **{**cancel, "booking_id": self.rows[1].id}).status_code, 303)
+        self.assertEqual(self.upload().status_code, 303)
+        page = self.c.get(self.url).text
+        self.assertIn('data-received="' + change["submission"] + '"', page)
+        self.assertIn("&lt;b&gt;Extra towels&lt;/b&gt;", page)
+        self.assertNotIn("data-guest-request", page)
+        self.db.refresh(self.b)
+        self.assertEqual(self.b.check_in.date().isoformat(), day(161))
+        review = f"/luna/admin/review/{self.b.actions[0].id}"
+        self.assertEqual(post(self.admin, review, result="accepted").status_code, 409)
+        self.assertEqual(post(self.admin, review, result="declined", explanation="Unavailable").status_code, 303)
+        self.assertEqual(post(self.c, path, **change).status_code, 303)
+        self.assertIn("Unavailable", self.c.get(self.url).text)
+        self.db.refresh(self.b)
+        self.assertEqual(len(self.b.actions), 2)
 
     def test_evidence_and_decisions(self):
         self.reserve(31)
@@ -372,7 +473,7 @@ class FollowUp(unittest.TestCase):
         self.assertIn("On hold 1", html)
         self.assertEqual(
             post(
-                self.c, self.url + "/request", booking_id=self.b.id, kind="cancel"
+                self.c, self.url + "/request", booking_id=self.b.id, kind="cancel", reviewed="yes"
             ).status_code,
             303,
         )
@@ -384,6 +485,15 @@ class FollowUp(unittest.TestCase):
         )
         self.assertEqual(post(self.admin, path, result="accepted").status_code, 303)
         self.assertIn("Cancelled by guest", self.c.get(self.url).text)
+        self.db.refresh(self.b)  # Accepting the cancellation also updates its closure label.
+        self.assertEqual(self.change(refund_payment=15, payment_method="cash").status_code, 303)
+        self.review_fixture("cancel", f"/luna/admin/desk?review_id={self.b.actions[0].id}")
+        for lang in ("ar", "en"):
+            page = self.admin.get(f"/luna/admin/desk?review_id={self.b.actions[0].id}&lang={lang}").text
+            self.assertIn("Cancelled · refund still owed" if lang=="en" else "لا يزال مبلغ مستحق للضيف", page)
+            self.assertIn("25.000", page)
+            self.assertIn("15.000", page)
+            self.assertIn("25.000", self.c.get(self.url + "?lang=" + lang).text)
         self.assertIn(
             "Cancelled by guest",
             self.admin.get(f"/luna/admin/invoice/{self.b.id}?lang=en").text,
@@ -441,22 +551,34 @@ class FollowUp(unittest.TestCase):
         )
         self.assertEqual(
             post(
-                admin, edit, version=b.version, session_type="Morning", **change
+                admin, edit, version=b.version, session_type="Morning", payment_method="cash",
+                transaction_key=uuid4().hex, payment_amount=200, **{**change, "deposit": 0}
             ).status_code,
             303,
         )
+        self.assertEqual(post(
+            self.c, url + "/request", kind="change", booking_id=b.id,
+            submission=uuid4().hex, revision=b.version, session="Evening"
+        ).status_code, 409)
+        self.db.refresh(b)
         self.assertEqual(
             post(
                 self.c,
                 url + "/request",
                 kind="change",
-                details="Evening",
+                session="Evening",
+                arrival=day(72),
+                submission=uuid4().hex,
+                revision=b.version,
                 booking_id=b.id,
             ).status_code,
             303,
         )
         self.db.refresh(b)
         review = f"/lyric/admin/review/{b.actions[0].id}"
+        from test_phase_one import payment_fixture
+        payment_fixture(admin, edit, "hall")
+        self.review_fixture("hall", edit + f"?review={b.actions[0].id}", admin)
         change.update(version=b.version, session_type="Evening")
         preview = post(admin, edit, **change)
         change["review_token"] = re.search(
@@ -469,11 +591,19 @@ class FollowUp(unittest.TestCase):
         self.assertEqual(
             (b.total_price, b.refund_due, b.deposit_amount), (150, 50, 150)
         )
+        payment_fixture(admin, edit, "hall-refund")
         self.assertIn("refund_payment", admin.get(edit).text)
         self.assertIn("Refund due", self.c.get(url).text)
+        target = b.actions[0].requested
+        for changes, expected in [({"arrival": day(73)}, False),
+                                  ({"arrival": "", "session": "Evening"}, True),
+                                  ({"session": "", "session_id": None}, True),
+                                  ({"session": "Morning"}, False)]:
+            probe = m.GuestAction(original={"requested": {**target, **changes}})
+            self.assertEqual(probe.matches_request(b), expected)
         self.assertIn("Accepted", self.c.get(url).text)
         self.assertEqual(post(admin, edit, version=b.version, status=b.status,
-                              guest_name=b.guest_name, refund_payment=20,
+                              guest_name=b.guest_name, refund_payment=20, transaction_key=uuid4().hex,
                               payment_method="bank").status_code, 303)
         self.db.refresh(b)
         self.assertEqual((b.refund_due, b.refund_paid), (30, 20))

@@ -84,7 +84,7 @@ const [fixtures, css] = process.argv.slice(2);
       }));
     });
     await form.locator("[data-resize]").click();
-    const send = form.locator("button:not([type])");
+    const send = form.locator("button[type=submit]");
     await form.locator("[data-receipt-preview]").waitFor();
     assert.equal(await send.isDisabled(),true);
     await form.locator("[data-legible]").check();

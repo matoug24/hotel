@@ -7,7 +7,8 @@
    const active=form.elements.status.value==='cancelled';
    panel.hidden=!active;
    panel.querySelector('fieldset').disabled=!active;
-   form.elements.deposit.readOnly=active;
+   if(form.elements.payment_amount)form.elements.payment_amount.disabled=active;
+   if(form.elements.payment_method)form.elements.payment_method.disabled=active;
    if(active)form.elements.deposit.value=form.elements.deposit.defaultValue;
  }
  form.elements.status.addEventListener('change',refresh);

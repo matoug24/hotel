@@ -1,0 +1,8 @@
+<input type="hidden" name="deposit" value="{{ booking.deposit_amount }}">
+<p class="mb-1">{{ tr("Already paid","المدفوع سابقاً") }} · <bdi>{{ booking.deposit_amount }} {{ config.currency }}</bdi></p>
+{% if user.role=='admin' %}
+<label class="w-100 fw-bold">{{ tr('New payment only','الدفعة الجديدة فقط') }} · {{ config.currency }}
+<input name="payment_amount" class="form-control" inputmode="decimal" type="number" min="{{ step }}" max="{{ balance }}" step="{{ step }}" {% if booking.status=='checked_out' %}required{% endif %}></label>
+{% include 'payment_method.html' %}
+{% include 'transaction_fields.html' %}
+{% endif %}

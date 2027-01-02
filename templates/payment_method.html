@@ -1,6 +1,6 @@
 {% if user.role=="admin" %}
 <label class="d-block my-2">{{ tr("Refund method","طريقة الاسترداد") if refund_field|default(false) else tr("Method for new payment","طريقة الدفعة الجديدة") }}
-<select class="form-select" name="payment_method">
+<select class="form-select" name="payment_method" {% if method_required %}required{% endif %}>
 <option value="">{{ tr("Select method","اختر الطريقة") }}</option>
 {% for code,labels in payment_methods.items() %}<option value="{{ code }}">{{ tr(*labels) }}</option>{% endfor %}
 </select></label>

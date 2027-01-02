@@ -1,0 +1,2 @@
+<input type="hidden" name="transaction_key" value="{{ payment_key() }}">
+<output class="d-block my-2" data-transaction data-balance="{{ booking.balance_due if booking.balance_due is not none else '' }}" data-paid="{{ booking.deposit_amount }}" data-due="{{ booking.refund_due }}" data-total="{{ booking.total_price }}" data-currency="{{ config.currency }}" aria-live="polite"></output>

@@ -3,7 +3,9 @@
 <div class="container py-5" style="max-width:550px"><form class="content-card p-4" method="post" action="{{ public_path }}/manage">{{ csrf_input(request) }}
 <h2>{{ tr("My booking","حجزي") }}</h2>
 <p>{{ tr("Use the group code for all rooms or a reservation number for one room, with the phone used to book.","أدخل رمز المجموعة لكل الغرف أو رقم حجز غرفة واحدة مع رقم الهاتف المستخدم عند الحجز.") }}</p>
-<label class="w-100 my-2">{{ tr("Reservation number","رقم الحجز") }}<input name="booking_code" class="form-control" dir="ltr" required></label>
-<label class="w-100 my-2">{{ tr("Phone used to book","الهاتف المستخدم للحجز") }}<input type="tel" name="guest_phone" class="form-control" required></label>
+<label class="w-100 my-2">{{ tr("Reservation number","رقم الحجز") }}<input name="booking_code" maxlength="50" autocapitalize="characters" spellcheck="false" class="form-control" dir="ltr" required></label>
+<label class="w-100 my-2">{{ tr("Phone used to book","الهاتف المستخدم للحجز") }}<input type="tel" name="guest_phone" maxlength="32" autocomplete="tel" dir="ltr" class="form-control" required></label>
 {% include "verify.html" %}
-<button class="btn btn-success w-100 mt-3">{{ tr("View reservation","عرض الحجز") }}</button></form></div>{% endblock %}
+<p role="status" id="lookupNote" class="mt-2"></p>
+{% if not preview %}<script defer src="/static/manage.js"></script>{% endif %}
+<button type="submit" class="btn btn-success w-100 mt-3">{{ tr("View reservation","عرض الحجز") }}</button></form></div>{% endblock %}
