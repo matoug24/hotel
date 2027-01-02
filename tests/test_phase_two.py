@@ -207,6 +207,37 @@ class FollowUp(unittest.TestCase):
             all(b.status == "confirmed" and b.actions[0].payment_id for b in self.rows)
         )
 
+        self.check_ledger(self.admin, "luna", self.rows, self.url)
+
+    def check_ledger(self, admin, slug, bookings, receipt):
+        from openpyxl import load_workbook
+        from finance import timeline
+
+        root = f"/{slug}/admin/"
+        query = f"start={day(-1)}&end={day(1)}"
+        page = admin.get(root + "desk?tab=sales&lang=en&" + query).text
+        workbook = load_workbook(io.BytesIO(admin.get(root + "export?" + query).content))
+        payments = list(workbook["Payments"].values)[1:]
+        guest = self.c.get(receipt + "?lang=en").text
+        for booking in bookings:
+            lines = timeline(self.db, booking)
+            exported = [r for r in payments if r[1] == booking.booking_code]
+            self.assertEqual({r[5] for r in exported}, {e["id"] for e in lines})
+            self.assertEqual(sum(r[2] for r in exported), booking.net_received)
+            for e in lines:
+                self.assertIn(f'#entry-{e["id"]}"', page)
+            invoice = admin.get(root + f"invoice/{booking.id}?lang=en").text
+            if booking.refund_due:
+                section = page.split(f'id="refund-{booking.id}"')[1].split("</section>")[0]
+                for amount in (booking.refund_approved, booking.refund_paid, booking.refund_due):
+                    self.assertIn(f"{amount:.3f} LYD", section)
+                for amount in (booking.refund_due, booking.refund_paid, booking.net_received):
+                    self.assertIn(f"{amount:.3f} LYD", guest)
+                    self.assertIn(f"{amount:.3f} LYD", invoice)
+            else:
+                self.assertIn(f"LYD {booking.balance_due:.3f}", invoice)
+                self.assertIn(f"{booking.balance_due:.3f} LYD", guest)
+
     def test_paused_and_suspended(self):
         self.reserve(25)
         self.site.is_active = False
@@ -420,6 +451,7 @@ class FollowUp(unittest.TestCase):
             self.assertIn("150.000", page.text)
         self.assertIn(b.booking_code, self.admin.get("/luna/admin/desk?tab=sales").text)
         self.assertIn("refund_payment", self.admin.get(self.edit).text)
+        self.check_ledger(self.admin, "luna", [b], self.url)
 
     def test_expiry(self):
         self.reserve(46)
@@ -608,3 +640,4 @@ class FollowUp(unittest.TestCase):
         self.db.refresh(b)
         self.assertEqual((b.refund_due, b.refund_paid), (30, 20))
         self.assertIn("Bank transfer", admin.get(edit + "?lang=en").text)
+        self.check_ledger(admin, "lyric", [b], url)

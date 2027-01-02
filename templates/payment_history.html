@@ -11,11 +11,11 @@
 </section>
 {% endif %}
 {% if payment_history %}
-<details class="card p-3 mb-3" id="payments" {% if confirmed_entry %}open{% endif %}>
+<details class="card p-3 mb-3" id="payments" {% if confirmed_entry or request.query_params.get('entry') %}open{% endif %}>
 <summary class="fw-semibold">{{ tr("Payment timeline","سجل المدفوعات") }} · {{ payment_history|length }} · {{ tr("Tripoli time","توقيت طرابلس") }}</summary>
 <ol class="list-unstyled mb-0">
 {% for e in payment_history %}
-<li class="border-top mt-2 pt-2" id="entry-{{ e.id }}">
+<li class="border-top mt-2 pt-2{% if request.query_params.get('entry')==e.id|string %} bg-body-secondary rounded px-2{% endif %}" id="entry-{{ e.id }}">
 <div class="d-flex flex-wrap justify-content-between gap-2">
 <strong>#{{ e.id }} · {{ tr("Correction","تصحيح") if e.original else tr("Refund or legacy adjustment","استرداد أو تسوية سابقة") if e.kind=="refunds" else tr("Payment","دفعة") }}</strong>
 <strong dir="ltr">{{ e.amount }} {{ e.currency }}</strong></div>

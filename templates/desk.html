@@ -65,9 +65,7 @@ document.addEventListener('submit',e=>{if(!e.defaultPrevented&&/(review|group-pr
 <button class="btn btn-success">{{ tr("Update","عرض") }}</button>
 <a class="btn btn-outline-success" href="{{ root }}/export?start={{ r.start }}&end={{ r.end }}">Excel</a>
 <button type="button" onclick="window.print()" class="btn btn-outline-dark">{{ tr("Print / PDF","طباعة / PDF") }}</button></form>
-{% if refunds %}<article><h4>{{ tr("Refunds due · all dates","مبالغ مستحقة للاسترداد · جميع التواريخ") }}</h4>{% for b in refunds %}<p><a href="{{ root }}/edit_booking/{{ b.id }}">{{ b.booking_code }} · {{ b.guest_name }}</a> · {{ b.refund_due }} {{ config.currency }}</p>{% endfor %}</article>{% endif %}
-{% if debts %}<article><h4>{{ tr('Outstanding checkout debts · all dates','ديون المغادرة المستحقة · جميع التواريخ') }}</h4>
-{% for b in debts %}<p><a href="{{ root }}/edit_booking/{{ b.id }}">{{ b.booking_code }} · {{ b.guest_name }}</a> · {{ b.total_price-b.deposit_amount }} {{ config.currency }} · {{ b.terms.get('debt_reason','') }}</p>{% endfor %}</article>{% endif %}
+{% include "outstanding.html" %}
 {% include "financial_report.html" %}
 {% from "method_label.html" import method_label with context %}
 <article><h4>{{ tr("Booked value by room or session","قيمة الحجوزات حسب الغرفة أو الفترة") }}</h4>
@@ -75,7 +73,7 @@ document.addEventListener('submit',e=>{if(!e.defaultPrevented&&/(review|group-pr
 <article><details><summary>{{ tr('Bookings by arrival or session date','الحجوزات حسب الوصول أو تاريخ الفترة') }} · {{ r.bookings|length }}</summary>
 {% for b in r.bookings %}<p><a href="{{ root }}/edit_booking/{{ b.id }}">{{ b.booking_code }} · {{ b.guest_name }}</a> · {{ b.check_in.date() }} · {{ status_label(b.closure_label) }} · {{ tr("Net paid / total","صافي المدفوع / الإجمالي") }} {{ b.net_received }} / {{ b.total_price }} {{ config.currency }}{% if b.terms.settlements %} · {{ tr("Retained fee","رسوم محتجزة") }} {{ b.retained_fee }} · {{ tr("Refunded","المسترد") }} {{ b.refund_paid }} · {{ tr("Refund due","المتبقي للاسترداد") }} {{ b.refund_due }}{% endif %}</p>{% endfor %}</details></article>
 <article><h4>{{ tr("Payment history by transaction date","حركة المدفوعات حسب تاريخ العملية") }}</h4>
-{% for e in r.entries %}<div class="border-bottom py-2">{{ e.created.astimezone(today_tz).strftime('%Y-%m-%d %H:%M') }} · <a href="{{ root }}/edit_booking/{{ e.booking_id }}">{{ e.reference }}</a> · {{ e.actor }} <b>{{ e.amount }} {{ e.currency }}</b> · {{ method_label(e.method) }} · #{{ e.id }}{% if e.corrects_id %} · {{ tr("Corrects payment","تصحيح الدفعة") }} #{{ e.corrects_id }} · {{ e.correction_reason }}{% endif %}</div>{% endfor %}</article>
+{% for e in r.entries %}<div class="border-bottom py-2">{{ e.created.astimezone(today_tz).strftime('%Y-%m-%d %H:%M') }} · <a href="{{ root }}/edit_booking/{{ e.booking_id }}?entry={{ e.id }}#entry-{{ e.id }}">{{ e.reference }}</a> · {{ e.actor }} <b>{{ e.amount }} {{ e.currency }}</b> · {{ method_label(e.method) }} · #{{ e.id }}{% if e.corrects_id %} · {{ tr("Corrects payment","تصحيح الدفعة") }} #{{ e.corrects_id }} · {{ e.correction_reason }}{% endif %}</div>{% endfor %}</article>
 {% elif tab=='units' %}
 <p>{{ tr("These labels guide staff. Use Maintenance to take a unit out of inventory.","هذه الحالات لتنظيم عمل الموظفين. استخدم الصيانة لحجب وحدة عن الحجز.") }}</p>
 <div class="fields">{% for room in config.rooms if room.is_active %}{% for u in room.units %}

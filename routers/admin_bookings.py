@@ -622,6 +622,9 @@ def save_changes(
                 "debt_at": get_current_time().isoformat(),
                 "debt_original": str(booking.total_price - deposit),
             }
+        else:
+            # A later correction can open a balance even after a fully paid checkout.
+            booking.terms = {**booking.terms, "paid_checkout_at": get_current_time().isoformat()}
     elif status in OCCUPYING_STATUSES:
         if moved or swap:
             if booking.rooms_booked != 1:

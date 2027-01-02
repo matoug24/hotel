@@ -17,7 +17,24 @@
 <h5>{{ tr("Daily breakdown by staff and method","التفصيل اليومي حسب الموظف وطريقة الدفع") }}</h5>
 <div class="table-responsive"><table class="table table-sm align-middle">
 <thead><tr><th>{{ tr("Date","التاريخ") }}</th><th>{{ tr("Currency","العملة") }}</th><th>{{ tr("Staff","الموظف") }}</th><th>{{ tr("Method","الطريقة") }}</th>{{ headings() }}</tr></thead>
-<tbody>{% for key,row in r.daily %}<tr><td class="text-nowrap">{{ key[0] }}</td><td>{{ key[1] }}</td><td>{{ key[2] }}</td><td>{{ method_label(key[3]) }}</td>{{ figures(row) }}</tr>{% endfor %}</tbody>
+{% for key,row in r.daily %}
+<tbody>
+<tr><th scope="row"><bdi>{{ key[0] }}</bdi></th><td>{{ key[1] }}</td><td>{{ key[2] }}</td><td>{{ method_label(key[3]) }}</td>{{ figures(row) }}</tr>
+<tr><td colspan="8">
+<details>
+<summary class="text-primary">{{ tr("Transactions","المعاملات") }} ({{ r.lines[key]|length }})<span class="visually-hidden"> · {{ key[0] }} · {{ key[2] }} · {{ method_label(key[3]) }} · {{ key[1] }}</span></summary>
+{% for entry,clock,kind in r.lines[key] %}
+<div class="d-flex flex-wrap gap-2 border-top py-2">
+<bdi>{{ clock }}</bdi>
+<a href="{{ root }}/edit_booking/{{ entry.booking_id }}?entry={{ entry.id }}#entry-{{ entry.id }}"><bdi>{{ entry.reference }} · #{{ entry.id }}</bdi></a>
+<span>{{ tr("Payment","دفعة") if kind=="received" else tr("Correction","تصحيح") if kind=="corrections" else tr("Refund or legacy adjustment","استرداد أو تسوية سابقة") }}</span>
+<strong><bdi>{{ entry.amount }} {{ entry.currency }}</bdi></strong>
+</div>
+{% endfor %}
+</details>
+</td></tr>
+</tbody>
+{% endfor %}
 </table></div>{% endif %}
 </article>
 {% if r.issues %}

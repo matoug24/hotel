@@ -209,7 +209,7 @@ def desk(
             key=lambda i: ctx["opts"].get("order", {}).get(str(i.id), 10000),
         )
     if tab == "sales":
-        ctx["refunds"] = (
+        refunds = (
             db.query(m.Booking)
             .filter(
                 m.Booking.site_config_id == site.id,
@@ -218,7 +218,7 @@ def desk(
             .order_by(m.Booking.id)
             .all()
         )
-        ctx["debts"] = (
+        debts = (
             db.query(m.Booking)
             .filter(
                 m.Booking.site_config_id == site.id,
@@ -228,6 +228,7 @@ def desk(
             .order_by(m.Booking.check_out)
             .all()
         )
+        ctx.update(finance.outstanding(db, site, refunds, debts, today))
         ctx["report"] = report(db, site, start or today.replace(day=1), end or today)
     if tab == "requests":
         kind = request.query_params.get("kind", "")

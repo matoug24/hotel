@@ -1,6 +1,7 @@
 """Booking payments only. Platform subscription receipts have no booking."""
 from collections import defaultdict
-from decimal import Decimal
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
 from sqlalchemy import func
@@ -40,13 +41,15 @@ def breakdown(entries, currency):
     currencies = defaultdict(totals)
     currencies[currency] = totals()
     daily = defaultdict(totals)
+    lines = defaultdict(list)
     for e in entries:
         day = e.created.astimezone(LIBYA_TZ).date()
         key = (day, e.currency, e.actor, e.method or "unknown")
+        lines[key].append((e, e.created.astimezone(LIBYA_TZ).strftime("%H:%M:%S"), movement(e)))
         for row in (currencies[e.currency], daily[key]):
             row[movement(e)] += abs(e.amount)
             row["net"] += e.amount
-    return dict(currencies=dict(currencies), daily=sorted(daily.items(), reverse=True),
+    return dict(lines=dict(lines), currencies=dict(currencies), daily=sorted(daily.items(), reverse=True),
                 **currencies[currency])
 
 
@@ -125,3 +128,100 @@ def commit_entry(db, booking, entry, transaction):
             },
         }
     db.commit()
+
+
+def _local_stamp(value):
+    try:
+        stamp = datetime.fromisoformat(value)
+    except (ValueError, TypeError):
+        return None
+    return stamp.astimezone(LIBYA_TZ) if stamp.tzinfo else None
+
+
+def unpaid_since(booking):
+    """Allocate installments oldest first, without changing recorded settlements."""
+    approvals = []
+    for item in (booking.terms or {}).get("settlements") or []:
+        if not isinstance(item, dict):
+            return None
+        try:
+            amount = Decimal(str(item.get("refund")))
+        except InvalidOperation:
+            return None
+        if not amount.is_finite() or amount < 0:
+            return None
+        if amount:
+            stamp = _local_stamp(item.get("at"))
+            if stamp is None:
+                return None
+            approvals.append((stamp, amount))
+    if sum(amount for _, amount in approvals) != booking.refund_approved:
+        return None
+    paid = booking.refund_paid
+    for stamp, amount in sorted(approvals):
+        if paid < amount:
+            return stamp
+        paid -= amount
+    return None
+
+
+def _debt(booking, entries):
+    terms = booking.terms or {}
+    stamp = _local_stamp(terms.get("debt_at"))
+    try:
+        original = Decimal(str(terms.get("debt_original")))
+        if not original.is_finite() or original < 0:
+            original = None
+    except InvalidOperation:
+        original = None
+    if terms.get("paid_checkout_at"):
+        stamp = _local_stamp(terms["paid_checkout_at"])
+        original = Decimal(0)
+    remaining = booking.total_price - booking.deposit_amount
+    # Work backwards to find a correction that reopened a cleared debt.
+    # The payment entered during checkout is already included in debt_original.
+    prior = remaining
+    since = None
+    corrections = Decimal(0)
+    for entry in entries:
+        when = entry.created.astimezone(LIBYA_TZ)
+        if stamp and when < stamp:
+            break
+        if entry.corrects_id is not None:
+            corrections -= entry.amount
+        elif entry.amount < 0:
+            continue  # Refund installments do not pay down a checkout debt.
+        prior += entry.amount
+        if stamp and prior == 0 and entry.corrects_id is not None and since is None:
+            since = when
+    paid = None
+    if original is not None and stamp:
+        paid = original + corrections - remaining
+        if paid < 0:
+            paid = None
+    return dict(original=original, paid=paid, corrections=corrections if stamp else None,
+                remaining=remaining, since=since or stamp)
+
+
+def outstanding(db, site, refunds, debts, today):
+    by_booking = defaultdict(list)
+    if debts:
+        entries = db.query(Payment).filter(
+            Payment.site_id == site.id, Payment.booking_id.in_([b.id for b in debts]),
+            Payment.currency == site.currency,
+        ).order_by(Payment.created.desc(), Payment.id.desc())
+        for entry in entries:
+            by_booking[entry.booking_id].append(entry)
+
+    def ordered(rows):
+        for row in rows:
+            stamp = row["since"]
+            row["days"] = (today - stamp.date()).days if stamp and stamp.date() <= today else None
+        return sorted(rows, key=lambda row: (
+            row["since"] is None, row["since"], row["booking"].id
+        ))
+
+    return dict(
+        refunds=ordered([dict(booking=b, since=unpaid_since(b)) for b in refunds]),
+        debts=ordered([dict(booking=b, **_debt(b, by_booking[b.id])) for b in debts]),
+    )

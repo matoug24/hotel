@@ -1,0 +1,27 @@
+{% macro amount(value) -%}
+{% if value is none %}{{ tr("Unknown","غير معروف") }}{% else %}<bdi>{{ value }} {{ config.currency }}</bdi>{% endif %}
+{%- endmacro %}
+{% for rows,refund in [(refunds,true),(debts,false)] %}
+{% if rows %}
+<article>
+<h4>{{ tr("Refunds due · all dates","مبالغ مستحقة للاسترداد · جميع التواريخ") if refund else tr("Outstanding checkout debts · all dates","ديون المغادرة المستحقة · جميع التواريخ") }} ({{ rows|length }})</h4>
+{% for row in rows %}
+{% set b=row.booking %}
+<section class="border-top py-3" id="{{ 'refund' if refund else 'debt' }}-{{ b.id }}">
+<div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
+<a href="{{ root }}/edit_booking/{{ b.id }}"><bdi>{{ b.booking_code }}</bdi> · {{ b.guest_name }}</a>
+<strong>{{ tr("Refund due","المتبقي للاسترداد") if refund else tr("Outstanding debt","الدين المتبقي") }} · {{ amount(b.refund_due if refund else row.remaining) }}</strong>
+</div>
+<div class="fields">
+<div>{{ tr("Oldest unpaid approval","أقدم موافقة غير مسددة") if refund else tr("Outstanding since","مستحق منذ") }}<br>
+{% if row.days is not none %}<bdi>{{ row.since.date() }}</bdi> · {{ tr("Days outstanding","عدد أيام الاستحقاق") }} {{ row.days }}{% else %}{{ tr("Unknown","غير معروف") }}{% endif %}</div>
+<div>{{ tr("Approved","المعتمد") if refund else tr("Debt at checkout","الدين عند المغادرة") }}<br>{{ amount(b.refund_approved if refund else row.original) }}</div>
+<div>{{ tr("Refunded so far","المسترد حتى الآن") if refund else tr("Paid after checkout","المدفوع بعد المغادرة") }}<br>{{ amount(b.refund_paid if refund else row.paid) }}</div>
+{% if not refund and row.corrections %}<div>{{ tr("Debt added by corrections","دين إضافي بسبب التصحيحات") }}<br>{{ amount(row.corrections) }}</div>{% endif %}
+</div>
+{% if not refund and b.terms.get("debt_reason") %}<div class="mt-2">{{ b.terms.debt_reason }}</div>{% endif %}
+</section>
+{% endfor %}
+</article>
+{% endif %}
+{% endfor %}

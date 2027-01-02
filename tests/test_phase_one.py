@@ -327,6 +327,10 @@ class Safeguards(unittest.TestCase):
         self.assertEqual(self.change(b, payment_amount=35, payment_method="cash",
                                      transaction_key=uuid4().hex).status_code, 303)
         self.assertEqual(b.deposit_amount, 60)
+        desk = "/azure/admin/desk?tab=sales&lang=en&start=2020-01-01&end=2020-01-01"
+        debt = self.admin.get(desk).text.split(f'id="debt-{b.id}"')[1].split("</section>")[0]
+        for value in ("75.000", "35.000", "40.000", "Days outstanding"):
+            self.assertIn(value, debt)
         self.assertEqual(self.change(b, deposit=100).status_code, 303)
         self.assertEqual(b.status, "checked_out")
         self.assertNotIn(
@@ -336,6 +340,15 @@ class Safeguards(unittest.TestCase):
             sum(e.amount for e in self.db.query(m.Payment).filter_by(booking_id=b.id)),
             100,
         )
+
+        self.assertNotIn(f'id="debt-{b.id}"', self.admin.get(desk).text)
+        last = self.db.query(m.Payment).filter_by(booking_id=b.id).order_by(m.Payment.id.desc()).first()
+        self.assertEqual(self.change(b, correction_id=last.id, correction_amount=10,
+                                     correction_reason="Wrong amount").status_code, 303)
+        reopened = self.admin.get(desk).text.split(f'id="debt-{b.id}"')[1].split("</section>")[0]
+        self.assertIn("Debt added by corrections", reopened)
+        self.assertIn("10.000", reopened)
+        self.assertEqual(self.change(b, deposit=100).status_code, 303)
 
     def test_existing_and_move(self):
         b = self.reserve(20, 3, services=["1"])
